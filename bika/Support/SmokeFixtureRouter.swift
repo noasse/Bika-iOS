@@ -1,13 +1,21 @@
 import Foundation
 
 nonisolated enum SmokeFixtureRouter {
-    static func response(for request: URLRequest) throws -> MockHTTPResponse {
+    static func response(
+        for request: URLRequest,
+        scenario: UITestLaunchConfig.Scenario = .smoke
+    ) throws -> MockHTTPResponse {
         guard let url = request.url else { throw URLError(.badURL) }
 
         let method = request.httpMethod ?? "GET"
         let path = url.path
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let page = Int(queryItems.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+
+        if scenario == .longChapter, method == "GET" || path == "/comics/advanced-search",
+           let response = longChapterResponse(path: path) {
+            return response
+        }
 
         switch (method, path) {
         case ("GET", "/categories"):
@@ -59,6 +67,45 @@ nonisolated enum SmokeFixtureRouter {
         default:
             return jsonResponse(statusCode: 404, code: 404, message: "Fixture not found", data: [:])
         }
+    }
+
+    /// Only what `longChapter` changes; everything else falls through to the smoke fixtures.
+    private static func longChapterResponse(path: String) -> MockHTTPResponse? {
+        func singlePage(_ docs: [[String: Any]]) -> [String: Any] {
+            ["docs": docs, "total": docs.count, "limit": docs.count, "page": 1, "pages": 1]
+        }
+
+        if path == "/categories" {
+            return jsonResponse(data: ["categories": (1...20).map { index -> [String: Any] in
+                [
+                    "_id": "category-\(index)",
+                    "title": "分类 \(index)",
+                    "description": "测试分类",
+                    "thumb": media(path: "category/\(index).png"),
+                    "isWeb": false,
+                    "active": true,
+                    "link": "",
+                ]
+            }])
+        }
+
+        if path == "/comics/advanced-search" {
+            let docs = (1...12).map { comic(id: "comic-search-\($0)", title: "长篇漫画 \($0)") }
+            return jsonResponse(data: ["comics": singlePage(docs)])
+        }
+
+        if path.contains("/pages") {
+            let (comicId, order) = parseComicPagesPath(path)
+            let docs = (1...12).map {
+                comicPage(id: "page-\(comicId)-\(order)-\($0)", path: "reader/\(comicId)/\(order)/numbered-\($0).png")
+            }
+            return jsonResponse(data: [
+                "pages": singlePage(docs),
+                "ep": ["_id": "episode-\(order)", "title": "第\(order)话"],
+            ])
+        }
+
+        return nil
     }
 
     private static func jsonResponse(

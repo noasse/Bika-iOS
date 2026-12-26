@@ -8,12 +8,23 @@ struct ComicReaderView: View {
     @State private var currentPage = 0
     @State private var hasJumpedToStart = false
     @State private var pageLayout = ReaderPageLayoutStore()
+    @State private var scrollAnchor = ReaderScrollAnchor()
+    @State private var anchorRestoreTask: Task<Void, Never>?
     @State private var imagePrefetchTask: Task<Void, Never>?
     @State private var imagePrefetchKey: [ReaderImagePrefetchRequest]?
     /// Size of the box pages are actually rendered into, measured after safe-area expansion.
     /// Both readers lay out inside `.ignoresSafeArea()`, so this — not the safe-area-inset
     /// container — is the size images must be decoded for.
     @State private var contentSize = CGSize.zero
+    /// The crease while the device is partly folded; nil whenever there is nothing to avoid.
+    @State private var fold: ReaderFold?
+    @State private var pagingSettings = ReaderPagingSettings()
+    /// A page picked with the progress slider, for the reader on screen to scroll to.
+    @State private var pageJump: PageJump?
+    /// The page under the slider's thumb while it is being dragged.
+    @State private var scrubbedPage: Int?
+    @State private var isScrubbing = false
+    @State private var toolbarMinX: CGFloat = 0
     /// Debug builds: draw what the translation pipeline recognises on each page.
     @State private var debugRecognizesText = false
     /// Read when the reader opens; changed in settings.
@@ -36,6 +47,17 @@ struct ComicReaderView: View {
     private let imageDataLoader: any ImageDataLoading
     private let imageCache: ImageCache
     private let isUITesting: Bool
+
+    private struct PageJump: Equatable {
+        let page: Int
+        let id = UUID()
+    }
+
+    /// What decides where each page of the paged reader is.
+    private struct PagedGeometry: Equatable {
+        let layout: ReaderSpreadLayout
+        let readsRightToLeft: Bool
+    }
 
     init(
         comicId: String,
@@ -123,6 +145,12 @@ struct ComicReaderView: View {
         }
         .onAppear {
             translationSettings = MangaTranslationSettings.load(from: AppDependencies.shared.keyValueStore)
+            pagingSettings = ReaderPagingSettings.load(from: AppDependencies.shared.keyValueStore)
+            // Reading a page can take longer than the auto-lock delay, without a touch.
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onChange(of: pagingSettings) { _, settings in
+            settings.save(to: AppDependencies.shared.keyValueStore)
         }
         .onChange(of: showsTranslation) { _, isOn in
             if isOn {
@@ -133,6 +161,7 @@ struct ComicReaderView: View {
             }
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             viewModel.cancelLoadingPages()
             cancelImagePrefetch()
             translationPrefetchTask?.cancel()
@@ -159,7 +188,7 @@ struct ComicReaderView: View {
             if !hasJumpedToStart {
                 let restoredPage = min(startPageIndex, count - 1)
                 hasJumpedToStart = true
-                currentPage = restoredPage
+                if restoredPage > 0 { goToPage(restoredPage) }
             }
 
             scheduleImagePrefetch(around: currentPage)
@@ -194,21 +223,38 @@ struct ComicReaderView: View {
     /// `scrollPosition(id:)` reports `nil` whenever the scroll view is between items. Dropping
     /// those keeps `currentPage` — the one place the reader records where the reader is — always
     /// answerable, which is what progress saving and the page counter need.
-    private var scrollPositionBinding: Binding<Int?> {
+    ///
+    /// - Parameter layout: the paged reader's spreads. A spread is one position, wherever in it
+    ///   the reader's page is: unfolding on page 4 and folding again must not move to page 3.
+    private func scrollPositionBinding(in layout: ReaderSpreadLayout? = nil) -> Binding<Int?> {
         Binding(
-            get: { currentPage },
+            get: { layout?.spread(containing: currentPage).lowerBound ?? currentPage },
             set: { newPosition in
-                guard let newPosition else { return }
-                currentPage = newPosition
+                // While a resize is settling the scroll view reports whatever page the old
+                // offset happens to fall on; saving that would lose the reader's place.
+                guard let newPosition, !scrollAnchor.isRestoring else { return }
+                guard let layout else {
+                    currentPage = newPosition
+                    return
+                }
+                let spread = layout.spread(containing: newPosition)
+                if !spread.contains(currentPage) { currentPage = spread.lowerBound }
             }
         )
+    }
+
+    /// Moves to a page the reader asked for, rather than one they scrolled to.
+    private func goToPage(_ page: Int) {
+        guard viewModel.pages.indices.contains(page) else { return }
+        currentPage = page
+        pageJump = PageJump(page: page)
     }
 
     /// Measures the same `.ignoresSafeArea()` box the two readers lay out in, so the decode
     /// target the prefetcher uses is the one the visible page will ask for.
     private var contentGeometryProbe: some View {
+        // `ignoresSafeArea` goes last: outside it, geometry is still that of the safe area.
         Color.clear
-            .ignoresSafeArea()
             .onGeometryChange(for: CGSize.self) { geometry in
                 geometry.size
             } action: { _, newSize in
@@ -222,6 +268,12 @@ struct ComicReaderView: View {
                 imagePrefetchKey = nil
                 scheduleImagePrefetch(around: currentPage)
             }
+            .onGeometryChange(for: ReaderFold?.self) { geometry in
+                ReaderFold(in: geometry)
+            } action: { newFold in
+                withAnimation(.easeInOut(duration: 0.25)) { fold = newFold }
+            }
+            .ignoresSafeArea()
     }
 
     /// The one decode target every page in the reader is loaded at, whether it is being
@@ -264,7 +316,7 @@ struct ComicReaderView: View {
             .accessibilityIdentifier("reader.paginationError")
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, viewModel.showToolbar ? 88 : 16)
+        .padding(.bottom, viewModel.showToolbar ? 124 : 16)
     }
 
     // MARK: - Tap to Toggle Toolbar
@@ -285,30 +337,150 @@ struct ComicReaderView: View {
 
     // MARK: - Horizontal Reader
 
+    private var canShowTwoPages: Bool {
+        ReaderSpreadLayout.canShowTwoPages(in: contentSize)
+    }
+
+    private var spreadLayout: ReaderSpreadLayout {
+        ReaderSpreadLayout(
+            pageCount: viewModel.pages.count,
+            isDouble: pagingSettings.showsTwoPages && canShowTwoPages,
+            firstPageAlone: pagingSettings.firstPageAlone,
+            standsAlone: { ReaderSpreadLayout.standsAlone(aspectRatio: aspectRatio(of: $0)) }
+        )
+    }
+
+    private func aspectRatio(of index: Int) -> CGFloat? {
+        readerPageID(for: index).flatMap { pageLayout.aspectRatios[$0] }
+    }
+
+    /// Every page is its own item, half as wide as the reader when it shares the screen, so a
+    /// spread always adds up to one screen and paging needs no special casing. It also keeps each
+    /// page's view, and the image in it, when the device folds and pairs come apart.
+    ///
+    /// Not a lazy stack: that estimates the width of pages it has not made, and with full and
+    /// half screens mixed the estimate is off, which moves every page when they run from the
+    /// right. All pages take their place here, but only those near the reader load anything.
     private var horizontalReader: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(Array(viewModel.pages.enumerated()), id: \.offset) { index, page in
-                    ZoomableImageView(
-                        url: page.media.imageURL,
-                        imageLoader: imageDataLoader,
-                        imageCache: imageCache,
-                        decodeTarget: readerDecodeTarget(),
-                        pageID: readerPageID(for: index),
-                        onSingleTap: handleTap,
-                        debugRecognizesText: debugRecognizesText,
-                        translationTarget: shownTranslationTarget
-                    )
-                        .containerRelativeFrame(.horizontal)
+        let layout = spreadLayout
+        let shown = layout.spread(containing: currentPage)
+        let loaded = (shown.lowerBound - 3)..<(shown.upperBound + 3)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(Array(viewModel.pages.enumerated()), id: \.offset) { index, page in
+                        let spread = layout.spread(containing: index)
+                        Group {
+                            if loaded.contains(index) {
+                                pagedPage(index, page: page, spread: spread, isDouble: layout.isDouble)
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .containerRelativeFrame(.horizontal) { length, _ in
+                            spread.count == 2 ? length / 2 : length
+                        }
+                        // The page view's own backdrop, also behind the room left for a crease.
+                        .background(Color(white: 0.1))
                         .id(index)
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
+            .scrollPosition(id: scrollPositionBinding(in: layout))
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.never)
+            .onAppear {
+                // On iPhone Duo's inner display the initial `scrollPosition` is not applied to a
+                // new paged scroll view: it opens on page 1 while the counter keeps the real page.
+                settlePagedReader(using: proxy, layout: layout)
+            }
+            .onScrollGeometryChange(for: CGSize.self) { geometry in
+                geometry.containerSize
+            } action: { _, _ in
+                // The scroll view's own size, not the reader's: while the device folds, the
+                // scroll view gets there later, and a position set before that is lost.
+                settlePagedReader(using: proxy, layout: spreadLayout)
+            }
+            .onChange(of: PagedGeometry(
+                layout: layout,
+                readsRightToLeft: pagingSettings.readsRightToLeft
+            )) { old, new in
+                // Pages pairing up differently further on, as their sizes become known, leave
+                // the current spread where it is.
+                let isSamePlace = old.readsRightToLeft == new.readsRightToLeft
+                    && old.layout.spreadIndex(containing: currentPage) == new.layout.spreadIndex(containing: currentPage)
+                    && old.layout.spread(containing: currentPage) == new.layout.spread(containing: currentPage)
+                if !isSamePlace { settlePagedReader(using: proxy, layout: new.layout) }
+            }
+            .onChange(of: pageJump) { _, _ in
+                settlePagedReader(using: proxy, layout: layout)
+            }
         }
-        .scrollPosition(id: scrollPositionBinding)
-        .scrollTargetBehavior(.paging)
-        .scrollIndicators(.automatic)
+        .environment(\.layoutDirection, pagingSettings.readsRightToLeft ? .rightToLeft : .leftToRight)
         .ignoresSafeArea()
+        .onDisappear {
+            anchorRestoreTask?.cancel()
+            scrollAnchor.endRestoring()
+        }
+    }
+
+    private func pagedPage(_ index: Int, page: ComicPage, spread: Range<Int>, isDouble: Bool) -> some View {
+        let pageID = readerPageID(for: index)
+        let insets = ReaderFold.insets(
+            for: index,
+            in: spread,
+            isDouble: isDouble,
+            isWide: ReaderSpreadLayout.isWide(aspectRatio: aspectRatio(of: index)),
+            fold: fold,
+            viewportSize: contentSize
+        )
+        return ZoomableImageView(
+            url: page.media.imageURL,
+            imageLoader: imageDataLoader,
+            imageCache: imageCache,
+            decodeTarget: readerDecodeTarget(),
+            pageID: pageID,
+            fitsWholePage: true,
+            horizontalPlacement: placement(of: index, in: spread),
+            onImageAspectRatio: { aspectRatio in
+                guard let pageID else { return }
+                pageLayout.record(aspectRatio, for: pageID)
+            },
+            onSingleTap: handleTap,
+            debugRecognizesText: debugRecognizesText,
+            translationTarget: shownTranslationTarget
+        )
+        .accessibilityIdentifier("reader.page.\(index + 1)")
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.bottom, insets.bottom)
+    }
+
+    /// Facing pages meet at the spine; a page alone is centred.
+    private func placement(of page: Int, in spread: Range<Int>) -> ZoomingImageScrollView.HorizontalPlacement {
+        guard spread.count == 2 else { return .center }
+        let isOnTheLeft = (page == spread.lowerBound) != pagingSettings.readsRightToLeft
+        return isOnTheLeft ? .right : .left
+    }
+
+    /// Puts the current spread on screen after something moved it: a resize, a change of
+    /// pairing, or a page picked with the slider.
+    private func settlePagedReader(using proxy: ScrollViewProxy, layout: ReaderSpreadLayout) {
+        scrollAnchor.beginRestoring()
+        anchorRestoreTask?.cancel()
+        let target = layout.spread(containing: currentPage).lowerBound
+        // Follows the layout direction by itself: the right edge when pages run from the right.
+        let anchor = UnitPoint.leading
+        proxy.scrollTo(target, anchor: anchor)
+        anchorRestoreTask = Task {
+            for _ in 0..<2 {
+                guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                proxy.scrollTo(target, anchor: anchor)
+            }
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+            scrollAnchor.endRestoring()
+        }
     }
 
     // MARK: - Vertical Reader
@@ -316,41 +488,86 @@ struct ComicReaderView: View {
     private var verticalReader: some View {
         GeometryReader { geometry in
             let viewportWidth = max(geometry.size.width, 1)
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(viewModel.pages.enumerated()), id: \.offset) { index, page in
-                        let pageID = readerPageID(for: index)
-                        ZoomableImageView(
-                            url: page.media.imageURL,
-                            imageLoader: imageDataLoader,
-                            imageCache: imageCache,
-                            decodeTarget: readerDecodeTarget(),
-                            pageID: pageID,
-                            onImageAspectRatio: { aspectRatio in
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(viewModel.pages.enumerated()), id: \.offset) { index, page in
+                            let pageID = readerPageID(for: index)
+                            ZoomableImageView(
+                                url: page.media.imageURL,
+                                imageLoader: imageDataLoader,
+                                imageCache: imageCache,
+                                decodeTarget: readerDecodeTarget(),
+                                pageID: pageID,
+                                onImageAspectRatio: { aspectRatio in
+                                    guard let pageID else { return }
+                                    pageLayout.record(aspectRatio, for: pageID)
+                                },
+                                onSingleTap: handleTap,
+                                debugRecognizesText: debugRecognizesText,
+                                translationTarget: shownTranslationTarget
+                            )
+                            .onAppear {
                                 guard let pageID else { return }
-                                pageLayout.record(aspectRatio, for: pageID)
-                            },
-                            onSingleTap: handleTap,
-                            debugRecognizesText: debugRecognizesText,
-                            translationTarget: shownTranslationTarget
-                        )
-                        .onAppear {
-                            guard let pageID else { return }
-                            pageLayout.registerSample(pageID)
+                                pageLayout.registerSample(pageID)
+                            }
+                            .frame(
+                                width: viewportWidth,
+                                height: pageHeight(for: index, viewportWidth: viewportWidth)
+                            )
+                            .onGeometryChange(for: CGRect.self) { row in
+                                row.frame(in: .scrollView)
+                            } action: { frame in
+                                scrollAnchor.record(pageIndex: index, frame: frame)
+                            }
+                            .id(index)
                         }
-                        .frame(
-                            width: viewportWidth,
-                            height: pageHeight(for: index, viewportWidth: viewportWidth)
-                        )
-                        .id(index)
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition(id: scrollPositionBinding())
+                .scrollIndicators(.automatic)
+                .onChange(of: viewportWidth, initial: true) { oldWidth, newWidth in
+                    if oldWidth == newWidth {
+                        scrollAnchor.start(viewportWidth: newWidth)
+                    } else {
+                        restoreScrollAnchor(using: proxy, viewportSize: geometry.size)
                     }
                 }
-                .scrollTargetLayout()
+                .onChange(of: pageJump) { _, jump in
+                    guard let jump else { return }
+                    scrollAnchor.moveToTop(ofPage: jump.page)
+                    restoreScrollAnchor(using: proxy, viewportSize: geometry.size)
+                }
             }
-            .scrollPosition(id: scrollPositionBinding)
-            .scrollIndicators(.automatic)
         }
         .ignoresSafeArea()
+        .onDisappear {
+            anchorRestoreTask?.cancel()
+            scrollAnchor.endRestoring()
+        }
+    }
+
+    /// Puts the reader back where it was once the pages have been laid out at a new width.
+    private func restoreScrollAnchor(using proxy: ScrollViewProxy, viewportSize: CGSize) {
+        scrollAnchor.beginRestoring()
+        anchorRestoreTask?.cancel()
+        let index = scrollAnchor.pageIndex
+        let anchor = ReaderScrollAnchor.scrollAnchor(
+            fraction: scrollAnchor.fraction,
+            pageHeight: pageHeight(for: index, viewportWidth: viewportSize.width),
+            viewportHeight: viewportSize.height
+        )
+        anchorRestoreTask = Task {
+            // The first pass moves there; the rows above are then real rather than estimated,
+            // which can shift the page, so a second pass settles it.
+            for _ in 0..<2 {
+                guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                proxy.scrollTo(index, anchor: anchor)
+            }
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+            scrollAnchor.start(viewportWidth: viewportSize.width)
+        }
     }
 
     private func pageHeight(for index: Int, viewportWidth: CGFloat) -> CGFloat {
@@ -389,12 +606,15 @@ struct ComicReaderView: View {
         showsTranslation ? translationTarget : nil
     }
 
-    /// Translates the next two pages ahead of the reader, so they are ready on arrival. Their
+    /// Translates the two pages after those on screen, ahead of the reader, so they are ready on arrival. Their
     /// recognition waits behind any page on screen; scrolling on cancels what is left.
     private func scheduleTranslationPrefetch(around index: Int) {
         translationPrefetchTask?.cancel()
         guard let language = shownTranslationTarget, let decodeTarget = readerDecodeTarget() else { return }
-        let urls = [index + 1, index + 2]
+        let lastShown = viewModel.readerMode == .horizontal
+            ? spreadLayout.spread(containing: index).upperBound - 1
+            : index
+        let urls = [lastShown + 1, lastShown + 2]
             .filter { viewModel.pages.indices.contains($0) }
             .compactMap { viewModel.pages[$0].media.imageURL }
         guard !urls.isEmpty else { return }
@@ -500,7 +720,7 @@ struct ComicReaderView: View {
 
     private var toolbarOverlay: some View {
         VStack(spacing: 0) {
-            // 顶部栏：背景延伸到顶部安全区
+            // 顶部栏：背景延伸到顶部和两侧安全区（折叠屏的状态栏在侧边）
             HStack {
                 Button {
                     saveProgress()
@@ -511,10 +731,12 @@ struct ComicReaderView: View {
                 }
                 .accessibilityIdentifier("reader.close")
 
-                Spacer()
-
+                // Leading rather than centred, where an open fold would run through it.
                 Text(viewModel.currentEpisode?.title ?? "")
                     .font(.subheadline)
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+                    .frame(maxWidth: verticalFold.map { max($0.frame.minX - toolbarMinX - 72, 0) }, alignment: .leading)
 
                 Spacer()
 
@@ -551,62 +773,174 @@ struct ComicReaderView: View {
                 .accessibilityIdentifier("reader.debugTextRecognition")
 #endif
 
-                Text("\(currentPage + 1)/\(viewModel.pages.count)")
-                    .font(.caption)
+                if viewModel.readerMode == .horizontal {
+                    pagingMenu
+                }
             }
             .padding()
             .background(
                 Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea(edges: .top)
+                    .fill(.regularMaterial)
+                    .ignoresSafeArea(edges: [.top, .horizontal])
             )
 
             Spacer()
 
-            // 底部栏：背景延伸到底部安全区
-            HStack(spacing: 20) {
-                Button {
-                    currentPage = 0
-                    viewModel.previousEpisode()
-                } label: {
-                    Image(systemName: "chevron.left")
-                    Text("上一章")
-                }
-                .disabled(!viewModel.hasPreviousEpisode || viewModel.isLoading)
-                .accessibilityIdentifier("reader.previousEpisode")
-
-                Spacer()
-
-                Button {
-                    let newMode: ReaderViewModel.ReaderMode = viewModel.readerMode == .horizontal ? .vertical : .horizontal
-                    viewModel.setReaderMode(newMode)
-                } label: {
-                    Image(systemName: viewModel.readerMode == .horizontal ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
-                    Text(viewModel.readerMode == .horizontal ? "滚动" : "翻页")
-                }
-                .accessibilityIdentifier("reader.toggleMode")
-
-                Spacer()
-
-                Button {
-                    currentPage = 0
-                    viewModel.nextEpisode()
-                } label: {
-                    Text("下一章")
-                    Image(systemName: "chevron.right")
-                }
-                .disabled(!viewModel.hasNextEpisode || viewModel.isLoading)
-                .accessibilityIdentifier("reader.nextEpisode")
-            }
+            // 底部栏：背景延伸到底部和两侧安全区
+            bottomControls
             .font(.subheadline)
             .padding()
             .background(
                 Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .ignoresSafeArea(edges: .bottom)
+                    .fill(.regularMaterial)
+                    .ignoresSafeArea(edges: [.bottom, .horizontal])
             )
         }
         .foregroundStyle(.white)
+        // White controls need the dark material whichever theme the app is in.
+        .environment(\.colorScheme, .dark)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.frame(in: .global).minX
+        } action: { minX in
+            toolbarMinX = minX
+        }
+    }
+
+    private var verticalFold: ReaderFold? {
+        fold.flatMap { $0.isVertical ? $0 : nil }
+    }
+
+    /// Held like a book, the two rows sit either side of the crease instead of across it.
+    @ViewBuilder
+    private var bottomControls: some View {
+        if let verticalFold {
+            HStack(spacing: 0) {
+                progressRow
+                    .padding(.trailing, 16)
+                    .frame(width: max(verticalFold.frame.minX - toolbarMinX - 16, 0))
+                Color.clear
+                    .frame(width: verticalFold.frame.width, height: 1)
+                chapterRow
+                    .padding(.leading, 16)
+            }
+        } else {
+            VStack(spacing: 14) {
+                progressRow
+                chapterRow
+            }
+        }
+    }
+
+    private var chapterRow: some View {
+        HStack(spacing: 20) {
+            Button {
+                currentPage = 0
+                viewModel.previousEpisode()
+            } label: {
+                Image(systemName: "chevron.left")
+                Text("上一章")
+            }
+            .disabled(!viewModel.hasPreviousEpisode || viewModel.isLoading)
+            .accessibilityIdentifier("reader.previousEpisode")
+
+            Spacer()
+
+            Button {
+                let newMode: ReaderViewModel.ReaderMode = viewModel.readerMode == .horizontal ? .vertical : .horizontal
+                viewModel.setReaderMode(newMode)
+            } label: {
+                Image(systemName: viewModel.readerMode == .horizontal ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
+                Text(viewModel.readerMode == .horizontal ? "滚动" : "翻页")
+            }
+            .accessibilityIdentifier("reader.toggleMode")
+
+            Spacer()
+
+            Button {
+                currentPage = 0
+                viewModel.nextEpisode()
+            } label: {
+                Text("下一章")
+                Image(systemName: "chevron.right")
+            }
+            .disabled(!viewModel.hasNextEpisode || viewModel.isLoading)
+            .accessibilityIdentifier("reader.nextEpisode")
+        }
+    }
+
+    // MARK: - Progress
+
+    private var readsRightToLeft: Bool {
+        viewModel.readerMode == .horizontal && pagingSettings.readsRightToLeft
+    }
+
+    /// Where the reader is in the chapter, and a way to get anywhere else in it. Runs the way
+    /// the pages do.
+    private var progressRow: some View {
+        HStack(spacing: 12) {
+            Text(pageCounter(for: scrubbedPage ?? currentPage))
+                .font(.caption.monospacedDigit())
+                .fixedSize()
+                .environment(\.layoutDirection, .leftToRight)
+
+            if viewModel.pages.count > 1 {
+                Slider(value: scrubberValue, in: 0...Double(viewModel.pages.count - 1)) { isEditing in
+                    isScrubbing = isEditing
+                    // Loading every page the thumb passes would leave the one it stops on waiting.
+                    if !isEditing, let page = scrubbedPage {
+                        scrubbedPage = nil
+                        goToPage(page)
+                    }
+                }
+                .tint(Color.accentPink)
+                .accessibilityLabel("阅读进度")
+                .accessibilityValue("第 \(currentPage + 1) 页，共 \(viewModel.pages.count) 页")
+                .accessibilityIdentifier("reader.progress")
+            } else {
+                Spacer()
+            }
+        }
+        .environment(\.layoutDirection, readsRightToLeft ? .rightToLeft : .leftToRight)
+    }
+
+    private var scrubberValue: Binding<Double> {
+        Binding(
+            get: { Double(scrubbedPage ?? currentPage) },
+            set: { value in
+                let page = Int(value.rounded())
+                if isScrubbing {
+                    scrubbedPage = page
+                } else if page != currentPage {
+                    // VoiceOver's adjustments come without an editing session.
+                    goToPage(page)
+                }
+            }
+        )
+    }
+
+    private func pageCounter(for page: Int) -> String {
+        let count = viewModel.pages.count
+        guard viewModel.readerMode == .horizontal else { return "\(page + 1)/\(count)" }
+        let spread = spreadLayout.spread(containing: page)
+        return spread.count == 2
+            ? "\(spread.lowerBound + 1)–\(spread.upperBound)/\(count)"
+            : "\(page + 1)/\(count)"
+    }
+
+    private var pagingMenu: some View {
+        Menu {
+            Toggle("从右往左翻页", isOn: $pagingSettings.readsRightToLeft)
+            if canShowTwoPages {
+                Toggle("双页显示", isOn: $pagingSettings.showsTwoPages)
+                Toggle("封面单独一页", isOn: $pagingSettings.firstPageAlone)
+                    .disabled(!pagingSettings.showsTwoPages)
+            }
+        } label: {
+            Image(systemName: "book")
+                .font(.subheadline)
+        }
+        .accessibilityLabel("翻页设置")
+        .accessibilityIdentifier("reader.pagingMenu")
     }
 }
 

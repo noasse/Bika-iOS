@@ -48,16 +48,17 @@ ensure_simulator_exists() {
   fi
 }
 
+# Runtimes are listed oldest first; the last match is the one OS=latest runs the tests on.
 resolve_simulator_udid() {
   xcrun simctl list devices available | awk -v device="$SIMULATOR_NAME" '
     index($0, device " (") {
       count = split($0, parts, /[()]/)
       if (count >= 3) {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", parts[2])
-        print parts[2]
-        exit
+        udid = parts[2]
       }
     }
+    END { print udid }
   '
 }
 
@@ -68,6 +69,13 @@ prepare_ui_simulator() {
   if [[ -z "$simulator_udid" ]]; then
     echo "无法解析模拟器 UDID: $SIMULATOR_NAME" >&2
     exit 1
+  fi
+
+  # Left running, a simulator nobody is looking at can keep raising crash reports.
+  # One that was already open is left open.
+  if ! xcrun simctl list devices booted | grep -F "$simulator_udid" >/dev/null; then
+    PREPARED_SIMULATOR_UDID="$simulator_udid"
+    trap 'xcrun simctl shutdown "$PREPARED_SIMULATOR_UDID" >/dev/null 2>&1 || true' EXIT
   fi
 
   xcrun simctl shutdown "$simulator_udid" >/dev/null 2>&1 || true

@@ -60,6 +60,14 @@ struct ComicCardView: View {
     }
 }
 
+extension [GridItem] {
+    /// Columns for lists of comic cards: one on a phone, more where the window is wide enough
+    /// for each card to keep a phone-like width.
+    static var comicCards: [GridItem] {
+        [GridItem(.adaptive(minimum: 300), spacing: 10, alignment: .top)]
+    }
+}
+
 // MARK: - Fullscreen Image Preview Overlay (zoom animation)
 
 struct ImagePreviewOverlay: ViewModifier {

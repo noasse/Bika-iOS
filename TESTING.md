@@ -25,6 +25,8 @@
   - `ReadingProgressManager` 的保存、读取、删除
   - `SettingsViewModel` 的持久化与诊断信息
   - `Media.imageURL` 的路径规范化
+  - `ReaderResizeTests`：窗口尺寸变化时阅读器的位置、整页适配与图片保留
+  - `ReaderSpreadTests`：双页配对、折痕避让与翻页设置的保存
   - 漫画翻译：识别流水线（合成页 fixture）、检测器与 manga-ocr 路径、识别队列、翻译缓存与页面翻译器、译文排版与覆盖层
 - 漫画翻译的模型测试需要本机转换的模型（`bika/MangaModels/`，见 `tools/models/README.md`）：没有模型时跳过（CI 即如此），模型存在但加载失败时报错而不是跳过。
 - 系统翻译在模拟器上不可用（所有语言对都是 `unsupported`），相关测试在模拟器上跳过；翻译逻辑用假引擎测试。
@@ -39,6 +41,8 @@
   - 评论页与子评论页可打开且不会死循环
   - 阅读器进度保存与重启恢复
   - 设置页图片质量持久化与 mock 请求回传
+  - 阅读器在旋转、切换滚动/翻页后仍停在页码所示的那一页（`longChapter` 场景，12 张带页码的测试页）
+  - 进度条跳页；从右往左翻页时旋转后位置不变
 
 ### 3. macOS Unit
 
@@ -66,6 +70,7 @@
 - Command Line Tools：与 Xcode 版本保持一致
 - 模拟器：默认 `iPhone 17`
 - iOS Runtime：可运行 `iPhone 17` 的最新 Simulator Runtime
+- 检查 iPhone Duo（折叠屏）布局需要 Xcode `27.1` 以上及 `iPhone Duo` 模拟器；用更早的 SDK 编译，应用不会铺满内屏。阅读器改动请在合上、展开横放、展开竖放三种姿态下各看一遍
 - macOS 运行目标：`My Mac`
 
 ## 目录约定

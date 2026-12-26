@@ -10,6 +10,31 @@ final class ZoomingImageScrollView: UIScrollView {
     private var needsBaseImageLayout = true
     private var lastBaseLayoutBoundsSize = CGSize.zero
     private var layoutAspectRatio: CGFloat?
+    /// Shrink a page taller than the bounds until all of it shows, instead of always filling
+    /// the width. For the paged reader, where a wide window would otherwise show half a page.
+    var fitsWholePage = false {
+        didSet {
+            guard fitsWholePage != oldValue else { return }
+            needsBaseImageLayout = true
+            setNeedsLayout()
+        }
+    }
+
+    /// Where a page narrower than the bounds sits. Two facing pages meet in the middle.
+    enum HorizontalPlacement {
+        case left, center, right
+    }
+
+    var horizontalPlacement = HorizontalPlacement.center {
+        didSet {
+            guard horizontalPlacement != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+
+    /// Pages taller than this are strips meant to be scrolled; fitted whole they would be
+    /// slivers, so they keep filling the width.
+    static let longStripAspectRatio: CGFloat = 2
     private var translationOverlay: MangaTranslationOverlayView?
     /// While the page is long-pressed, to compare with the original.
     var showsOriginalWhilePressed = false { didSet { applyTranslationVisibility() } }
@@ -107,6 +132,16 @@ final class ZoomingImageScrollView: UIScrollView {
         setNeedsLayout()
     }
 
+    /// Swaps in another decode of the page already shown. Zoom, scroll position and the
+    /// overlays belong to the page, not to the decode, so they stay.
+    func replaceImage(_ image: UIImage) {
+        readerImageView.image = image
+        translationOverlay?.imageSize = image.size
+#if DEBUG
+        textDebugOverlay?.imageSize = image.size
+#endif
+    }
+
     func setLoading(_ isLoading: Bool) {
         if isLoading {
             spinner.startAnimating()
@@ -152,9 +187,12 @@ final class ZoomingImageScrollView: UIScrollView {
         let boundsSize = bounds.size
         var frameToCenter = readerImageView.frame
 
-        frameToCenter.origin.x = frameToCenter.width < boundsSize.width
-            ? (boundsSize.width - frameToCenter.width) / 2
-            : 0
+        let spareWidth = max(boundsSize.width - frameToCenter.width, 0)
+        frameToCenter.origin.x = switch horizontalPlacement {
+        case .left: 0
+        case .center: spareWidth / 2
+        case .right: spareWidth
+        }
         frameToCenter.origin.y = frameToCenter.height < boundsSize.height
             ? (boundsSize.height - frameToCenter.height) / 2
             : 0
@@ -207,12 +245,15 @@ final class ZoomingImageScrollView: UIScrollView {
         }
 
         guard let layoutAspectRatio else { return }
-        let fitHeight = boundsSize.width * layoutAspectRatio
-        readerImageView.frame = CGRect(x: 0, y: 0, width: boundsSize.width, height: fitHeight)
+        var fitWidth = boundsSize.width
+        if fitsWholePage, layoutAspectRatio <= Self.longStripAspectRatio {
+            fitWidth = min(fitWidth, boundsSize.height / layoutAspectRatio)
+        }
+        readerImageView.frame = CGRect(x: 0, y: 0, width: fitWidth, height: fitWidth * layoutAspectRatio)
         contentSize = readerImageView.frame.size
         lastBaseLayoutBoundsSize = boundsSize
         needsBaseImageLayout = false
-        // The page is always drawn at its natural ratio across the full width. While the row
+        // The page is always drawn at its natural ratio. While the vertical reader's row
         // height is still an estimate the image simply sits letterboxed or clipped inside it,
         // and settles when the real ratio lands. Hiding it until the two agreed — which is what
         // this used to do — turned any height that never converged into a permanently blank page.
@@ -247,9 +288,13 @@ struct ZoomableImageView: UIViewRepresentable {
     /// `nil` means the layout has not produced a usable size yet; nothing is loaded until it does.
     var decodeTarget: ImageDecodeTarget?
     var pageID: ReaderPageID? = nil
+    /// Show the whole page rather than filling the width; see `ZoomingImageScrollView`.
+    var fitsWholePage = false
+    var horizontalPlacement = ZoomingImageScrollView.HorizontalPlacement.center
     var diagnosticPurpose: ImageDiagnosticPurpose = .readerVisible
     var diagnostics: any ImageDiagnosticsRecording = ImageDiagnosticsService.shared
     var onImageAspectRatio: ((CGFloat) -> Void)?
+    /// Reports where the tap was in the window: a page may cover only half of it.
     var onSingleTap: ((CGPoint) -> Void)?
     /// Debug builds: run the translation pipeline's text recognition on this page and draw
     /// what it found. Ignored in release builds.
@@ -265,6 +310,8 @@ struct ZoomableImageView: UIViewRepresentable {
     func makeUIView(context: Context) -> ZoomingImageScrollView {
         let scrollView = ZoomingImageScrollView()
         scrollView.delegate = context.coordinator
+        scrollView.fitsWholePage = fitsWholePage
+        scrollView.horizontalPlacement = horizontalPlacement
 
         let doubleTap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -298,6 +345,8 @@ struct ZoomableImageView: UIViewRepresentable {
 
     func updateUIView(_ scrollView: ZoomingImageScrollView, context: Context) {
         context.coordinator.parent = self
+        scrollView.fitsWholePage = fitsWholePage
+        scrollView.horizontalPlacement = horizontalPlacement
         context.coordinator.loadImageIfNeeded(in: scrollView)
         context.coordinator.refreshTranslation(in: scrollView)
 #if DEBUG
@@ -312,9 +361,14 @@ struct ZoomableImageView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate {
+        /// Which page is shown, whatever size it was decoded at.
+        private struct PageIdentity: Equatable {
+            let url: URL
+            let pageID: ReaderPageID?
+        }
         private struct DisplayIdentity: Equatable {
             let cacheIdentity: String
-            let pageID: ReaderPageID?
+            let page: PageIdentity
         }
 
         var parent: ZoomableImageView
@@ -323,13 +377,13 @@ struct ZoomableImageView: UIViewRepresentable {
         private var loadTask: Task<Void, Never>?
         private var displayedAsset: DecodedImageAsset?
         private struct TranslationIdentity: Equatable {
-            let page: DisplayIdentity
+            let page: PageIdentity
             let target: MangaTranslationLanguage
         }
         private var translatedIdentity: TranslationIdentity?
         private var translationTask: Task<Void, Never>?
 #if DEBUG
-        private var recognisedIdentity: DisplayIdentity?
+        private var recognisedIdentity: PageIdentity?
         private var recognitionTask: Task<Void, Never>?
 #endif
 
@@ -355,7 +409,7 @@ struct ZoomableImageView: UIViewRepresentable {
                 scrollView.setTextDebugState(nil)
                 return
             }
-            guard let identity = loadedIdentity,
+            guard let identity = loadedIdentity?.page,
                   let asset = displayedAsset,
                   identity != recognisedIdentity else { return }
 
@@ -403,7 +457,7 @@ struct ZoomableImageView: UIViewRepresentable {
                 scrollView.setTranslationState(nil)
                 return
             }
-            guard let page = loadedIdentity, let asset = displayedAsset else { return }
+            guard let page = loadedIdentity?.page, let asset = displayedAsset else { return }
             let identity = TranslationIdentity(page: page, target: target)
             guard identity != translatedIdentity else { return }
 
@@ -466,24 +520,36 @@ struct ZoomableImageView: UIViewRepresentable {
                     target: target,
                     overscan: 2
                 ),
-                pageID: parent.pageID
+                page: PageIdentity(url: url, pageID: parent.pageID)
             )
-            guard identity != loadedIdentity, identity != loadingIdentity else { return }
+            guard identity != loadingIdentity else { return }
+            guard identity != loadedIdentity else {
+                // Back to the size already shown (folded and unfolded again) before the other
+                // size arrived: it must not replace this one.
+                loadTask?.cancel()
+                loadTask = nil
+                loadingIdentity = nil
+                return
+            }
 
             loadTask?.cancel()
-            loadedIdentity = nil
             loadingIdentity = identity
-            translationTask?.cancel()
-            translationTask = nil
-            translatedIdentity = nil
-            displayedAsset = nil
+            // Only the size changed: keep showing the page, and its translation, until the new
+            // decode is ready, rather than going blank on every fold, unfold or rotation.
+            if loadedIdentity?.page != identity.page {
+                loadedIdentity = nil
+                translationTask?.cancel()
+                translationTask = nil
+                translatedIdentity = nil
+                displayedAsset = nil
 #if DEBUG
-            recognitionTask?.cancel()
-            recognitionTask = nil
-            recognisedIdentity = nil
+                recognitionTask?.cancel()
+                recognitionTask = nil
+                recognisedIdentity = nil
 #endif
-            scrollView.setImage(nil)
-            scrollView.setLoading(true)
+                scrollView.setImage(nil)
+                scrollView.setLoading(true)
+            }
 
             let imageLoader = parent.imageLoader
             let imageCache = parent.imageCache
@@ -564,14 +630,19 @@ struct ZoomableImageView: UIViewRepresentable {
             identity: DisplayIdentity,
             in scrollView: ZoomingImageScrollView
         ) {
+            let isSamePage = loadedIdentity?.page == identity.page
             loadTask = nil
             loadingIdentity = nil
             loadedIdentity = identity
             scrollView.setLoading(false)
-            scrollView.setImage(
-                asset.image,
-                layoutAspectRatio: asset.layoutAspectRatio
-            )
+            if isSamePage {
+                scrollView.replaceImage(asset.image)
+            } else {
+                scrollView.setImage(
+                    asset.image,
+                    layoutAspectRatio: asset.layoutAspectRatio
+                )
+            }
             parent.onImageAspectRatio?(asset.layoutAspectRatio)
             displayedAsset = asset
             refreshTranslation(in: scrollView)
@@ -645,9 +716,7 @@ struct ZoomableImageView: UIViewRepresentable {
         }
 
         @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            guard let scrollView = gesture.view as? UIScrollView else { return }
-            let location = gesture.location(in: scrollView.superview)
-            parent.onSingleTap?(CGPoint(x: location.x, y: location.y))
+            parent.onSingleTap?(gesture.location(in: nil))
         }
     }
 }

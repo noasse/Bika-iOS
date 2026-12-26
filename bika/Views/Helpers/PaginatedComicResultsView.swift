@@ -62,7 +62,7 @@ struct PaginatedComicResultsView<Header: View, LeadingContent: View>: View {
                         .foregroundStyle(Color.secondaryText(for: colorScheme))
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
-                    LazyVStack(spacing: 10) {
+                    LazyVGrid(columns: .comicCards, spacing: 10) {
                         ForEach(Array(comics.enumerated()), id: \.element.id) { index, comic in
                             NavigationLink {
                                 ComicDetailView(comicId: comic.id)

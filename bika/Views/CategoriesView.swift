@@ -2,10 +2,14 @@ import SwiftUI
 
 struct CategoriesView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var viewModel: CategoriesViewModel
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+    /// Four across on a phone; larger tiles, as many as fit, where there is room.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 110 : 76), spacing: 12)]
+    }
 
     init(viewModel: CategoriesViewModel = CategoriesViewModel()) {
         _viewModel = State(initialValue: viewModel)
