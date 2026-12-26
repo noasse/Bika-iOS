@@ -206,6 +206,106 @@ final class BikaSmokeUITests: XCTestCase {
         assertReader(isShowingPage: 1, in: app)
     }
 
+    func testReadingOnFromTheLastPageOpensTheNextChapterAndMarksTheLastOneRead() throws {
+        let app = launchApp(resetState: true, scenario: "longChapter")
+        openComicDetail(in: app)
+
+        let episodeButton = app.buttons["comicDetail.episode.1"]
+        XCTAssertTrue(episodeButton.waitForExistence(timeout: 5))
+        episodeButton.tap()
+
+        let slider = app.sliders["reader.progress"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 1)
+        assertReader(isShowingPage: 12, in: app)
+
+        // The right edge turns the page: first to the card after the chapter. Measured on the
+        // page, as the app's own frame keeps its portrait size on an unfolded iPhone Duo.
+        let lastPage = app.descendants(matching: .any)["reader.page.12"].firstMatch
+        XCTAssertTrue(lastPage.waitForExistence(timeout: 5))
+        lastPage.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let continueButton = app.buttons["reader.chapterEnd.continue"]
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 5))
+        continueButton.tap()
+        XCTAssertTrue(app.staticTexts["第2话"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 5))
+        assertReader(isShowingPage: 1, in: app)
+        app.buttons["reader.close"].tap()
+
+        XCTAssertTrue(episodeButton.waitForExistence(timeout: 5))
+        XCTAssertEqual(episodeButton.value as? String, "已读")
+        XCTAssertEqual(app.buttons["comicDetail.episode.2"].value as? String, "正在看")
+    }
+
+    func testPullingOnPastAScrolledChapterOpensTheNextOneAtItsStart() throws {
+        let app = openLastPage(scrolling: true)
+        // To the end of the page, onto the card, and past it.
+        let previousEpisodeButton = app.buttons["reader.previousEpisode"]
+        for _ in 0..<8 where !previousEpisodeButton.isEnabled { app.swipeUp() }
+        XCTAssertTrue(previousEpisodeButton.isEnabled)
+        assertReader(isShowingPage: 1, in: app)
+    }
+
+    func testPullingOnPastAPagedChapterOpensTheNextOneAtItsStart() throws {
+        let app = openLastPage(scrolling: false)
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["reader.chapterEnd.continue"].waitForExistence(timeout: 5))
+        app.swipeLeft()
+        assertReader(isShowingPage: 1, in: app)
+        XCTAssertTrue(app.buttons["reader.previousEpisode"].isEnabled)
+    }
+
+    private func openLastPage(scrolling: Bool) -> XCUIApplication {
+        let app = launchApp(resetState: true, scenario: "longChapter")
+        openComicDetail(in: app)
+        let episodeButton = app.buttons["comicDetail.episode.1"]
+        XCTAssertTrue(episodeButton.waitForExistence(timeout: 5))
+        episodeButton.tap()
+        let slider = app.sliders["reader.progress"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        if scrolling { app.buttons["reader.toggleMode"].tap() }
+        slider.adjust(toNormalizedSliderPosition: 1)
+        assertReader(isShowingPage: 12, in: app)
+        return app
+    }
+
+    func testHomeContinuesReadingAndSearchRemembersKeywords() throws {
+        let app = launchApp(resetState: true)
+        openComicDetail(in: app)
+        let startButton = app.buttons["comicDetail.startReading"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 5))
+        startButton.tap()
+        let nextEpisodeButton = app.buttons["reader.nextEpisode"]
+        XCTAssertTrue(nextEpisodeButton.waitForExistence(timeout: 5))
+        nextEpisodeButton.tap()
+        XCTAssertTrue(app.staticTexts["第2话"].waitForExistence(timeout: 5))
+
+        // Left in the reader, and quit by the system while in the background.
+        // Through another app: a test's Home press does not get there on an iPhone Duo.
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        let isInBackground = NSPredicate { _, _ in
+            [.runningBackground, .runningBackgroundSuspended].contains(app.state)
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: isInBackground, evaluatedWith: nil)], timeout: 10), .completed)
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-ui-reset-state" }
+        app.launch()
+
+        let card = app.buttons["home.continue.comic-search-1"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.label.contains("第2话"), card.label)
+        card.tap()
+        XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["第2话"].exists)
+        app.buttons["reader.close"].tap()
+
+        tabButton("搜索", in: app).tap()
+        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.history.' AND NOT identifier ENDSWITH 'clear'")).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        XCTAssertTrue(app.buttons["search.result.comic-search-1"].waitForExistence(timeout: 5))
+    }
+
     func testReadingRightToLeftKeepsThePageInPlaceAcrossRotation() throws {
         let app = launchApp(resetState: true, scenario: "longChapter")
         openComicDetail(in: app)
