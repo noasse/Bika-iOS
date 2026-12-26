@@ -14,6 +14,8 @@ final class ReaderScrubber {
     var apply: ((CGFloat) -> Void)?
 
     private(set) var isActive = false
+    /// The scroll view is being dragged, or still moving from it.
+    var isScrolling = false
     private var position: CGFloat = 0
     private var target: CGFloat = 0
     private var completion: (() -> Void)?

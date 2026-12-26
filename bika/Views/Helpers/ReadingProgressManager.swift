@@ -11,10 +11,14 @@ final class ReadingProgressManager {
         let pageIndex: Int
     }
 
+    /// The store is not observable; views reading the chapters depend on this instead.
+    private var readEpisodesRevision = 0
+
     private let keyValueStore: any KeyValueStore
     private let accountSessionStore: AccountSessionStore
     private let scopedProgressPrefix = "readProgress.account."
     private let legacyProgressPrefix = "readProgress_"
+    private let readEpisodesPrefix = "readEpisodes.account."
 
     init(
         keyValueStore: any KeyValueStore = AppDependencies.shared.keyValueStore,
@@ -37,6 +41,25 @@ final class ReadingProgressManager {
     func remove(comicId: String) {
         guard let scope = prepareActiveScope() else { return }
         keyValueStore.removeObject(forKey: key(for: comicId, scope: scope))
+        keyValueStore.removeObject(forKey: readEpisodesKey(for: comicId, scope: scope))
+        readEpisodesRevision += 1
+    }
+
+    /// Orders of the chapters read to the end. Kept on this device; the synced history only
+    /// knows the current chapter.
+    func readEpisodeOrders(comicId: String) -> Set<Int> {
+        _ = readEpisodesRevision
+        guard let scope = prepareActiveScope() else { return [] }
+        let stored = keyValueStore.stringArray(forKey: readEpisodesKey(for: comicId, scope: scope)) ?? []
+        return Set(stored.compactMap(Int.init))
+    }
+
+    func markRead(comicId: String, episodeOrder: Int) {
+        guard let scope = prepareActiveScope() else { return }
+        var orders = readEpisodeOrders(comicId: comicId)
+        guard orders.insert(episodeOrder).inserted else { return }
+        keyValueStore.set(orders.sorted().map(String.init), forKey: readEpisodesKey(for: comicId, scope: scope))
+        readEpisodesRevision += 1
     }
 
     func removeAllForCurrentAccount() {
@@ -45,6 +68,10 @@ final class ReadingProgressManager {
         for key in keyValueStore.keys(withPrefix: prefix) where !key.hasSuffix(".corruptBackup") {
             keyValueStore.removeObject(forKey: key)
         }
+        for key in keyValueStore.keys(withPrefix: "\(readEpisodesPrefix)\(scope.rawValue).") {
+            keyValueStore.removeObject(forKey: key)
+        }
+        readEpisodesRevision += 1
     }
 
     private func prepareActiveScope() -> AccountScope? {
@@ -113,6 +140,10 @@ final class ReadingProgressManager {
 
     private func scopedPrefix(for scope: AccountScope) -> String {
         "\(scopedProgressPrefix)\(scope.rawValue)."
+    }
+
+    private func readEpisodesKey(for comicId: String, scope: AccountScope) -> String {
+        "\(readEpisodesPrefix)\(scope.rawValue).\(comicId)"
     }
 
     private func key(for comicId: String, scope: AccountScope) -> String {

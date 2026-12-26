@@ -50,21 +50,15 @@ nonisolated struct ReaderSpreadLayout: Equatable, Sendable {
 
     /// The scroll position, in screens, for the slider at `page`, fractions included.
     ///
-    /// Each screen stays put while the finger is around its own pages and moves over between
-    /// them, so the slider passes from page to page rather than stopping half way.
+    /// A screen stays put while the finger is on its own pages and moves over on the way to the
+    /// next one's, so the slider passes from screen to screen rather than stopping half way.
     func scrubPosition(atPage page: CGFloat) -> CGFloat {
         guard let last = spreads.last else { return 0 }
         let page = min(max(page, 0), CGFloat(last.upperBound - 1))
-        func middle(of index: Int) -> CGFloat {
-            CGFloat(spreads[index].lowerBound + spreads[index].upperBound - 1) / 2
-        }
-
-        var index = spreadIndex(containing: Int(page)) ?? 0
-        if page < middle(of: index), index > 0 { index -= 1 }
-        guard page > middle(of: index), index + 1 < spreads.count else { return CGFloat(index) }
-
-        let fraction = (page - middle(of: index)) / (middle(of: index + 1) - middle(of: index))
-        let moving = min(max((fraction - 0.2) / 0.6, 0), 1)
+        let index = spreadIndex(containing: Int(page)) ?? 0
+        let beyond = page - CGFloat(spreads[index].upperBound - 1)
+        guard beyond > 0 else { return CGFloat(index) }
+        let moving = min(max((beyond - 0.2) / 0.6, 0), 1)
         return CGFloat(index) + moving * moving * (3 - 2 * moving)
     }
 

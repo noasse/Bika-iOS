@@ -44,6 +44,8 @@ struct ReaderProgressSlider: View {
                     }
                 }
                 .tint(Color.accentPink)
+                // Turned around while showing, the slider moves its thumb but not its fill.
+                .id(isRightToLeft)
                 .sensoryFeedback(.selection, trigger: shownPage) { _, _ in isDragging }
                 .accessibilityLabel("阅读进度")
                 .accessibilityValue("第 \(page + 1) 页，共 \(pageCount) 页")

@@ -26,6 +26,13 @@ final class ReaderScrollAnchor {
         isRestoring = false
     }
 
+    /// Forgets the width, so nothing is recorded until the next `start`: a reader that opens
+    /// again lays its rows out from the top before it is scrolled to its page.
+    func stop() {
+        viewportWidth = nil
+        isRestoring = false
+    }
+
     /// - Parameter frame: the page's frame relative to the viewport.
     func record(pageIndex: Int, frame: CGRect) {
         guard !isRestoring,

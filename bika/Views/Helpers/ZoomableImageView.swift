@@ -718,7 +718,9 @@ struct ZoomableImageView: UIViewRepresentable {
         }
 
         @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            parent.onSingleTap?(gesture.location(in: nil))
+            // Not `location(in: nil)`: that is turned around while the interface is upside down,
+            // as on a foldable held with its hinge the other way.
+            parent.onSingleTap?(gesture.location(in: gesture.view?.window))
         }
     }
 }
