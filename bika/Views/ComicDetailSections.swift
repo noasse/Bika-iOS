@@ -3,16 +3,24 @@ import SwiftUI
 struct ComicDetailHeaderSection: View {
     let detail: ComicDetail
     let colorScheme: ColorScheme
+    /// A larger cover above the title rather than beside it, for a column of its own.
+    var isStacked = false
     let onPreviewImage: () -> Void
 
+    private var coverSize: CGSize {
+        isStacked ? CGSize(width: 170, height: 240) : CGSize(width: 120, height: 170)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        let layout = isStacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        layout {
             MediaImageView(
                 media: detail.thumb,
                 cornerRadius: 8,
-                targetSize: CGSize(width: 120, height: 170)
+                targetSize: coverSize
             )
-            .frame(width: 120, height: 170)
             .onTapGesture(perform: onPreviewImage)
 
             VStack(alignment: .leading, spacing: 6) {
@@ -39,7 +47,7 @@ struct ComicDetailHeaderSection: View {
                         .foregroundStyle(Color.secondaryText(for: colorScheme))
                 }
 
-                Spacer()
+                if !isStacked { Spacer() }
 
                 HStack(spacing: 16) {
                     ComicDetailStatLabel(
@@ -159,6 +167,10 @@ struct ComicDescriptionSection: View {
 
 struct ComicEpisodesSection: View {
     let episodes: [Episode]
+    /// Orders of the chapters read to the end.
+    var readOrders: Set<Int> = []
+    /// Order of the chapter being read.
+    var currentOrder: Int?
     let isLoading: Bool
     let errorMessage: String?
     let colorScheme: ColorScheme
@@ -167,9 +179,17 @@ struct ComicEpisodesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("章节")
-                .font(.headline)
-                .padding(.horizontal)
+            HStack(alignment: .firstTextBaseline) {
+                Text("章节")
+                    .font(.headline)
+                Spacer()
+                if !readOrders.isEmpty, !episodes.isEmpty {
+                    Text("已读 \(episodes.filter { readOrders.contains($0.order) }.count)/\(episodes.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.secondaryText(for: colorScheme))
+                }
+            }
+            .padding(.horizontal)
 
             if isLoading {
                 ProgressView()
@@ -200,18 +220,36 @@ struct ComicEpisodesSection: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], spacing: 8) {
                     ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
+                        let isCurrent = episode.order == currentOrder
+                        let isRead = readOrders.contains(episode.order)
                         Button {
                             onSelectEpisode(index)
                         } label: {
-                            Text(episode.title)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(Color.cardBg(for: colorScheme))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            HStack(spacing: 4) {
+                                if isRead {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption2.weight(.bold))
+                                }
+                                Text(episode.title)
+                                    .font(isCurrent ? .caption.weight(.semibold) : .caption)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(
+                                isCurrent ? Color.accentPink
+                                    : isRead ? Color.secondaryText(for: colorScheme) : .primary
+                            )
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(Color.cardBg(for: colorScheme))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(Color.accentPink, lineWidth: isCurrent ? 1.5 : 0)
+                            }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(episode.title)
+                        .accessibilityValue(isCurrent ? "正在看" : isRead ? "已读" : "")
                         .accessibilityIdentifier("comicDetail.episode.\(episode.order)")
                     }
                 }
@@ -222,14 +260,15 @@ struct ComicEpisodesSection: View {
 }
 
 struct ContinueReadingSection: View {
-    let progress: ReadingProgressManager.Progress
-    let onContinue: () -> Void
+    let title: String
+    let action: () -> Void
 
     var body: some View {
-        Button(action: onContinue) {
+        Button(action: action) {
             HStack {
                 Image(systemName: "book.fill")
-                Text("继续阅读 \(progress.episodeTitle)")
+                Text(title)
+                    .lineLimit(1)
                 Spacer()
                 Image(systemName: "chevron.right")
             }
@@ -240,7 +279,6 @@ struct ContinueReadingSection: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .padding(.horizontal)
-        .accessibilityIdentifier("comicDetail.continueReading")
     }
 }
 

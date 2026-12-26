@@ -8,51 +8,43 @@ struct ComicDetailView: View {
     @State private var resumePageIndex = 0
     @State private var syncedReadingProgress: ReadingProgressManager.Progress?
     @State private var previewImageURL: URL?
+    /// Open the reader where it was left, once the chapters are here.
+    @State private var isResumePending: Bool
+    @State private var availableSize = CGSize.zero
+    @State private var fold: ReaderFold?
     @Environment(\.colorScheme) private var colorScheme
     private let readingProgressManager: ReadingProgressManager
     private let readingHistoryManager: ReadingHistoryManager
 
     init(
         comicId: String,
+        resumesReading: Bool = false,
         readingProgressManager: ReadingProgressManager? = nil,
         readingHistoryManager: ReadingHistoryManager? = nil
     ) {
         self.comicId = comicId
         self.readingProgressManager = readingProgressManager ?? .shared
         self.readingHistoryManager = readingHistoryManager ?? .shared
+        _isResumePending = State(initialValue: resumesReading)
         _viewModel = State(initialValue: ComicDetailViewModel(comicId: comicId))
     }
 
     var body: some View {
-        ScrollView {
-            if viewModel.isLoading {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 400)
-            } else if let detail = viewModel.detail {
-                detailContent(detail)
-            } else if let error = viewModel.errorMessage {
-                VStack(spacing: 12) {
-                    Text("加载详情失败")
-                        .font(.headline)
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondaryText(for: colorScheme))
-                        .multilineTextAlignment(.center)
-                    Button("重试") {
-                        Task { await viewModel.load() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.accentPink)
-                    .accessibilityIdentifier("comicDetail.error.retry")
+        Group {
+            if !viewModel.isLoading, let detail = viewModel.detail, let sidebarWidth {
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView { summary(detail, isSidebar: true).padding(.vertical) }
+                        .scrollIndicators(.never)
+                        .frame(width: sidebarWidth)
+                    ScrollView { reading(detail).padding(.vertical) }
+                        .padding(.leading, fold?.frame.width ?? 0)
                 }
-                .frame(maxWidth: .infinity, minHeight: 400)
-                .padding(.horizontal, 24)
             } else {
-                Text("暂无详情")
-                    .foregroundStyle(Color.secondaryText(for: colorScheme))
-                    .frame(maxWidth: .infinity, minHeight: 400)
+                singleColumn
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { availableSize = $0 }
+        .onGeometryChange(for: ReaderFold?.self) { ReaderFold(in: $0) } action: { fold = $0 }
         .background(Color.mainBg(for: colorScheme))
         .navigationTitle("详情")
         .navigationBarTitleDisplayMode(.inline)
@@ -81,12 +73,61 @@ struct ComicDetailView: View {
                 recordReadingHistory(for: detail)
             }
         }
+        .onChange(of: viewModel.episodes.count) { _, count in
+            guard count > 0, isResumePending else { return }
+            isResumePending = false
+            startReading()
+        }
         .imagePreviewSheet(url: $previewImageURL)
         .task {
             await viewModel.load()
             syncedReadingProgress = readingProgressManager.get(comicId: comicId)
             await readingHistoryManager.syncProgressFromCloud(for: comicId)
             syncedReadingProgress = readingProgressManager.get(comicId: comicId)
+        }
+    }
+
+    /// Width of the summary beside the chapters; `nil` where there is only room for one
+    /// column. On a half-open device the two sides are the two halves of the screen.
+    private var sidebarWidth: CGFloat? {
+        guard availableSize.width >= 700 else { return nil }
+        if let fold, fold.isVertical { return max(fold.frame.minX, 0) }
+        return min(availableSize.width * 0.4, 380)
+    }
+
+    private var singleColumn: some View {
+        ScrollView {
+            if viewModel.isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 400)
+            } else if let detail = viewModel.detail {
+                VStack(alignment: .leading, spacing: 16) {
+                    summary(detail, isSidebar: false)
+                    reading(detail)
+                }
+                .padding(.vertical)
+            } else if let error = viewModel.errorMessage {
+                VStack(spacing: 12) {
+                    Text("加载详情失败")
+                        .font(.headline)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondaryText(for: colorScheme))
+                        .multilineTextAlignment(.center)
+                    Button("重试") {
+                        Task { await viewModel.load() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.accentPink)
+                    .accessibilityIdentifier("comicDetail.error.retry")
+                }
+                .frame(maxWidth: .infinity, minHeight: 400)
+                .padding(.horizontal, 24)
+            } else {
+                Text("暂无详情")
+                    .foregroundStyle(Color.secondaryText(for: colorScheme))
+                    .frame(maxWidth: .infinity, minHeight: 400)
+            }
         }
     }
 
@@ -109,14 +150,21 @@ struct ComicDetailView: View {
         )
     }
 
-    @ViewBuilder
-    private func detailContent(_ detail: ComicDetail) -> some View {
+    private func summary(_ detail: ComicDetail, isSidebar: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             ComicDetailHeaderSection(
                 detail: detail,
                 colorScheme: colorScheme,
+                isStacked: isSidebar,
                 onPreviewImage: { previewImageURL = detail.thumb?.imageURL }
             )
+
+            if let start = readingStart {
+                ContinueReadingSection(title: start.title, action: startReading)
+                    .accessibilityIdentifier(
+                        start.isNew ? "comicDetail.startReading" : "comicDetail.continueReading"
+                    )
+            }
 
             ComicDetailActionsSection(
                 detail: detail,
@@ -136,24 +184,21 @@ struct ComicDetailView: View {
             if let description = detail.description, !description.isEmpty {
                 ComicDescriptionSection(description: description, colorScheme: colorScheme)
             }
+        }
+    }
 
+    private func reading(_ detail: ComicDetail) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
             ComicEpisodesSection(
                 episodes: viewModel.episodes,
+                readOrders: readingProgressManager.readEpisodeOrders(comicId: comicId),
+                currentOrder: progress?.episodeOrder,
                 isLoading: viewModel.isLoadingEpisodes,
                 errorMessage: viewModel.episodesError,
                 colorScheme: colorScheme,
                 onSelectEpisode: selectEpisode(at:),
                 onRetry: { Task { await viewModel.reloadEpisodes() } }
             )
-
-            if let progress = syncedReadingProgress ?? readingProgressManager.get(comicId: comicId),
-               let episodeIndex = viewModel.episodes.firstIndex(where: { $0.order == progress.episodeOrder }) {
-                ContinueReadingSection(progress: progress) {
-                    selectedEpisodeIndex = episodeIndex
-                    resumePageIndex = progress.pageIndex
-                    showReader = true
-                }
-            }
 
             ComicCommentEntrySection(
                 label: commentEntryLabel,
@@ -169,7 +214,25 @@ struct ComicDetailView: View {
                 onRetry: { Task { await viewModel.loadRecommended() } }
             )
         }
-        .padding(.vertical)
+    }
+
+    private var progress: ReadingProgressManager.Progress? {
+        syncedReadingProgress ?? readingProgressManager.get(comicId: comicId)
+    }
+
+    private var readingStart: ReadingStart? {
+        ReadingStart(
+            episodes: viewModel.episodes,
+            progress: progress,
+            readOrders: readingProgressManager.readEpisodeOrders(comicId: comicId)
+        )
+    }
+
+    private func startReading() {
+        guard let start = readingStart else { return }
+        selectedEpisodeIndex = start.episodeIndex
+        resumePageIndex = start.pageIndex
+        showReader = true
     }
 
     private func selectEpisode(at index: Int) {
@@ -186,5 +249,39 @@ struct ComicDetailView: View {
             thumbServer: detail.thumb?.fileServer,
             author: detail.author
         )
+    }
+}
+
+/// Where the detail page's main button opens the reader.
+nonisolated struct ReadingStart: Equatable {
+    let episodeIndex: Int
+    let pageIndex: Int
+    let title: String
+    /// Nothing read yet.
+    let isNew: Bool
+
+    /// The page the reader was left on; the next chapter after one read to the end; the first
+    /// chapter of a new comic. `nil` while there are no chapters.
+    init?(episodes: [Episode], progress: ReadingProgressManager.Progress?, readOrders: Set<Int>) {
+        guard let first = episodes.first else { return nil }
+        guard let progress,
+              let current = episodes.firstIndex(where: { $0.order == progress.episodeOrder }) else {
+            episodeIndex = 0
+            pageIndex = 0
+            title = "开始阅读 \(first.title)"
+            isNew = true
+            return
+        }
+        isNew = false
+        // A chapter being read again, from the start, is not done with.
+        if readOrders.contains(progress.episodeOrder), progress.pageIndex > 0, current + 1 < episodes.count {
+            episodeIndex = current + 1
+            pageIndex = 0
+            title = "接着看 \(episodes[current + 1].title)"
+        } else {
+            episodeIndex = current
+            pageIndex = progress.pageIndex
+            title = "继续阅读 \(episodes[current].title) · 第 \(progress.pageIndex + 1) 页"
+        }
     }
 }
