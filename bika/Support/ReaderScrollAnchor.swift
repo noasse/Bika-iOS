@@ -75,6 +75,14 @@ final class ReaderScrollAnchor {
         return best.page
     }
 
+    /// The page to turn back to from the one named to the reader.
+    func page(before named: Int) -> Int {
+        // A short page already at the top, with a taller one named below it: turning back to it
+        // would go nowhere.
+        if named - 1 == pageIndex, fraction < 0.01 { return pageIndex - 1 }
+        return named - 1
+    }
+
     /// The anchor that makes `scrollTo` put the recorded point at the top of the viewport.
     ///
     /// `scrollTo` lines up the same relative point of the page and of the viewport:

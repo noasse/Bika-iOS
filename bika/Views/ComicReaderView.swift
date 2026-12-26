@@ -306,10 +306,13 @@ struct ComicReaderView: View {
     /// - Parameter direction: 1 to read on, -1 to go back.
     private func turnPage(_ direction: Int) {
         guard viewModel.readerMode == .horizontal else {
-            if direction > 0, isAtChapterEnd || currentPage == viewModel.pages.count - 1 {
+            // From the page the counter shows, not the one a strip of which is left at the top.
+            if direction < 0 {
+                goToPage(max(scrollAnchor.page(before: namedPage), 0))
+            } else if isAtChapterEnd || namedPage == viewModel.pages.count - 1 {
                 openNextEpisode()
             } else {
-                goToPage(min(max(currentPage + direction, 0), viewModel.pages.count - 1))
+                goToPage(namedPage + 1)
             }
             return
         }

@@ -71,6 +71,22 @@ final class ReaderExperienceTests: XCTestCase {
         XCTAssertEqual(named(top: 2, hidden: 500, heights: tall), 2)
     }
 
+    func testTurningBackStartsFromTheNamedPage() {
+        let anchor = ReaderScrollAnchor()
+        anchor.start(viewportWidth: 400)
+        // Page 5 named, a strip of page 4 above it.
+        anchor.record(pageIndex: 4, frame: CGRect(x: 0, y: -500, width: 400, height: 600))
+        XCTAssertEqual(anchor.page(before: 5), 4)
+        // Named and at the top.
+        anchor.moveToTop(ofPage: 5)
+        XCTAssertEqual(anchor.page(before: 5), 4)
+        // A short page at the top with a taller one named: back goes past it, not nowhere.
+        anchor.moveToTop(ofPage: 4)
+        XCTAssertEqual(anchor.page(before: 5), 3)
+        // Two short pages above the named one.
+        XCTAssertEqual(anchor.page(before: 6), 5)
+    }
+
     // MARK: - The top row
 
     func testTopRowSharesALineOnlyWithAStatusBarInTheCorner() throws {
