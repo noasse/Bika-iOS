@@ -291,6 +291,8 @@ struct ZoomableImageView: UIViewRepresentable {
     /// Show the whole page rather than filling the width; see `ZoomingImageScrollView`.
     var fitsWholePage = false
     var horizontalPlacement = ZoomingImageScrollView.HorizontalPlacement.center
+    /// A small decode of the page, shown until the real one is ready.
+    var previewImage: UIImage? = nil
     var diagnosticPurpose: ImageDiagnosticPurpose = .readerVisible
     var diagnostics: any ImageDiagnosticsRecording = ImageDiagnosticsService.shared
     var onImageAspectRatio: ((CGFloat) -> Void)?
@@ -547,8 +549,8 @@ struct ZoomableImageView: UIViewRepresentable {
                 recognitionTask = nil
                 recognisedIdentity = nil
 #endif
-                scrollView.setImage(nil)
-                scrollView.setLoading(true)
+                scrollView.setImage(parent.previewImage)
+                scrollView.setLoading(parent.previewImage == nil)
             }
 
             let imageLoader = parent.imageLoader
