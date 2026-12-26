@@ -5,18 +5,29 @@ struct CategoriesView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var viewModel: CategoriesViewModel
+    private let historyManager: ReadingHistoryManager
 
     /// Four across on a phone; larger tiles, as many as fit, where there is room.
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 110 : 76), spacing: 12)]
     }
 
-    init(viewModel: CategoriesViewModel = CategoriesViewModel()) {
+    init(
+        viewModel: CategoriesViewModel = CategoriesViewModel(),
+        historyManager: ReadingHistoryManager? = nil
+    ) {
+        self.historyManager = historyManager ?? .shared
         _viewModel = State(initialValue: viewModel)
     }
 
     var body: some View {
         ScrollView {
+            // Not waiting for the categories: it needs no network.
+            if !historyManager.items.isEmpty {
+                ContinueReadingRow(items: Array(historyManager.items.prefix(10)))
+                    .padding(.top, 12)
+            }
+
             if viewModel.isLoading && viewModel.categories.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 300)
@@ -75,6 +86,9 @@ struct CategoriesView: View {
         }
         .task {
             await viewModel.loadCategories()
+        }
+        .task {
+            await historyManager.syncFromCloud()
         }
     }
 }

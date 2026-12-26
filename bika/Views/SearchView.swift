@@ -6,9 +6,14 @@ struct SearchView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let blockedManager: BlockedCategoriesManager
+    private let searchHistory: SearchHistoryStore
 
-    init(blockedManager: BlockedCategoriesManager = .shared) {
+    init(
+        blockedManager: BlockedCategoriesManager = .shared,
+        searchHistory: SearchHistoryStore? = nil
+    ) {
         self.blockedManager = blockedManager
+        self.searchHistory = searchHistory ?? .shared
     }
 
     private var filteredComics: [Comic] {
@@ -41,7 +46,9 @@ struct SearchView: View {
                     .accessibilityIdentifier("search.keywordField")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.search)
                     .onSubmit {
+                        searchHistory.record(viewModel.keyword)
                         Task { await viewModel.search() }
                     }
                 if !viewModel.keyword.isEmpty {
@@ -96,6 +103,11 @@ struct SearchView: View {
     private var quickCategoriesGrid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if !searchHistory.keywords.isEmpty {
+                    recentSearches
+                        .padding(.bottom, 6)
+                }
+
                 Text("常用分类")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.secondaryText(for: colorScheme))
@@ -116,6 +128,52 @@ struct SearchView: View {
                                 .background(Color.cardBg(for: colorScheme))
                                 .foregroundStyle(.primary)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    private var recentSearches: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("最近搜索")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.secondaryText(for: colorScheme))
+                Spacer()
+                Button("清空") { searchHistory.clear() }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondaryText(for: colorScheme))
+                    .frame(minWidth: 44, minHeight: 36, alignment: .trailing)
+                    .accessibilityIdentifier("search.history.clear")
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(searchHistory.keywords, id: \.self) { keyword in
+                        Button {
+                            viewModel.keyword = keyword
+                            searchHistory.record(keyword)
+                            Task { await viewModel.search() }
+                        } label: {
+                            Label(keyword, systemImage: "clock")
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(Color.cardBg(for: colorScheme), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("search.history.\(keyword)")
+                        .contextMenu {
+                            Button("删除", systemImage: "trash", role: .destructive) {
+                                searchHistory.remove(keyword)
+                            }
                         }
                     }
                 }
