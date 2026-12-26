@@ -25,6 +25,7 @@ struct ComicReaderView: View {
     /// A page picked with the progress slider, for the reader on screen to scroll to.
     @State private var pageJump: PageJump?
     @State private var scrubber = ReaderScrubber()
+    @State private var indicatorDrag = ReaderScrollIndicatorDrag()
     /// Past the last page, on the card leading to the next chapter. `currentPage` stays on the
     /// last page meanwhile.
     @State private var isAtChapterEnd = false
@@ -737,9 +738,14 @@ struct ComicReaderView: View {
                                 }
                         }
                     }
+                    .background(ReaderScrollViewFinder { indicatorDrag.scrollView = $0 })
+                }
+                .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, _ in
+                    indicatorDrag.scrollViewDidMove()
                 }
                 .onScrollPhaseChange { oldPhase, newPhase, context in
                     scrubber.isScrolling = newPhase != .idle
+                    indicatorDrag.scrollPhaseDidChange(to: newPhase)
                     guard oldPhase == .interacting, newPhase != .interacting, showsChapterEnd else { return }
                     let geometry = context.geometry
                     let pulled = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentSize.height
@@ -770,12 +776,16 @@ struct ComicReaderView: View {
                 }
             }
         }
+        .overlay {
+            ReaderScrollIndicatorLabel(drag: indicatorDrag, text: pageCounter(for: currentPage))
+        }
         // Standing half open, the pages scroll in the upright half only.
         .padding(.bottom, consoleInset)
         .ignoresSafeArea()
         .onDisappear {
             anchorRestoreTask?.cancel()
             scrollAnchor.stop()
+            indicatorDrag.scrollPhaseDidChange(to: .idle)
         }
     }
 
@@ -1122,9 +1132,23 @@ struct ComicReaderView: View {
     }
 
     /// One row. Held like a book, it splits either side of the crease instead of crossing it.
+    /// Scrolling has the scroll indicator to get around with, so the row only says where.
     @ViewBuilder
     private var bottomControls: some View {
-        if let verticalFold {
+        if viewModel.readerMode == .vertical {
+            HStack(spacing: 4) {
+                previousEpisodeButton
+                Text(pageCounter(for: currentPage))
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .fixedSize()
+                    .frame(minWidth: 56)
+                nextEpisodeButton
+            }
+            .frame(height: 48)
+            .readerGlass()
+            .frame(width: verticalFold.map { max($0.frame.minX - toolbarMinX - 16, 0) })
+            .frame(maxWidth: .infinity, alignment: verticalFold == nil ? .center : .leading)
+        } else if let verticalFold {
             HStack(spacing: 0) {
                 progressRow
                     .padding(.horizontal, 18)

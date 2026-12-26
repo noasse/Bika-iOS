@@ -187,7 +187,7 @@ final class BikaSmokeUITests: XCTestCase {
         XCTAssertEqual(shownPage.frame.minX, 0, accuracy: 2)
     }
 
-    func testProgressSliderJumpsToAPageInEitherMode() throws {
+    func testProgressSliderJumpsToAPageAndLeavesScrollingToItsIndicator() throws {
         let app = launchApp(resetState: true, scenario: "longChapter")
         openComicDetail(in: app)
 
@@ -202,6 +202,10 @@ final class BikaSmokeUITests: XCTestCase {
 
         app.buttons["reader.toggleMode"].tap()
         assertReader(isShowingPage: 12, in: app)
+        XCTAssertFalse(slider.exists)
+
+        app.buttons["reader.toggleMode"].tap()
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0)
         assertReader(isShowingPage: 1, in: app)
     }
@@ -263,9 +267,12 @@ final class BikaSmokeUITests: XCTestCase {
         episodeButton.tap()
         let slider = app.sliders["reader.progress"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
-        if scrolling { app.buttons["reader.toggleMode"].tap() }
         slider.adjust(toNormalizedSliderPosition: 1)
         assertReader(isShowingPage: 12, in: app)
+        if scrolling {
+            app.buttons["reader.toggleMode"].tap()
+            assertReader(isShowingPage: 12, in: app)
+        }
         return app
     }
 

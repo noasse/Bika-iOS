@@ -38,6 +38,19 @@ final class ReaderExperienceTests: XCTestCase {
         XCTAssertEqual(ReaderScrubber.position(from: 0.9999, to: 1, elapsed: 1.0 / 60), 1)
     }
 
+    // MARK: - The scroll indicator
+
+    func testOnlyADragOfTheScrollIndicatorCounts() {
+        func isDrag(from x: CGFloat, by translation: CGFloat, scrolled: CGFloat) -> Bool {
+            ReaderScrollIndicatorDrag.isIndicatorDrag(startX: x, width: 402, translation: translation, scrolled: scrolled)
+        }
+        XCTAssertTrue(isDrag(from: 397, by: 40, scrolled: 300))
+        XCTAssertTrue(isDrag(from: 397, by: -40, scrolled: -300))
+        XCTAssertFalse(isDrag(from: 397, by: -40, scrolled: 40), "scrolling the page from its edge")
+        XCTAssertFalse(isDrag(from: 200, by: 40, scrolled: 300), "away from the edge")
+        XCTAssertFalse(isDrag(from: 397, by: 0, scrolled: 0))
+    }
+
     // MARK: - The top row
 
     func testTopRowSharesALineOnlyWithAStatusBarInTheCorner() throws {
