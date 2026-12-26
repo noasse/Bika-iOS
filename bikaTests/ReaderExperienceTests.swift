@@ -51,6 +51,26 @@ final class ReaderExperienceTests: XCTestCase {
         XCTAssertFalse(isDrag(from: 397, by: 0, scrolled: 0))
     }
 
+    func testTheCounterNamesThePageTakingUpMostOfTheScreen() {
+        let anchor = ReaderScrollAnchor()
+        anchor.start(viewportWidth: 400)
+        func named(top page: Int, hidden: CGFloat, heights: [CGFloat], viewport: CGFloat = 800) -> Int {
+            anchor.record(pageIndex: page, frame: CGRect(x: 0, y: -hidden, width: 400, height: heights[page]))
+            return anchor.mostVisiblePage(viewportHeight: viewport, pageCount: heights.count) { heights[$0] }
+        }
+        let tall: [CGFloat] = [600, 600, 600]
+        XCTAssertEqual(named(top: 0, hidden: 0, heights: tall), 0)
+        XCTAssertEqual(named(top: 0, hidden: 150, heights: tall), 0)
+        XCTAssertEqual(named(top: 0, hidden: 250, heights: tall), 1)
+        XCTAssertEqual(anchor.pageIndex, 0, "reading still resumes from the page at the top")
+
+        // One after a strip and a short page; equals; a page longer than the screen; the last.
+        XCTAssertEqual(named(top: 0, hidden: 550, heights: [600, 100, 900]), 2)
+        XCTAssertEqual(named(top: 0, hidden: 0, heights: [300, 300, 300]), 0)
+        XCTAssertEqual(named(top: 0, hidden: 1500, heights: [3000, 600]), 0)
+        XCTAssertEqual(named(top: 2, hidden: 500, heights: tall), 2)
+    }
+
     // MARK: - The top row
 
     func testTopRowSharesALineOnlyWithAStatusBarInTheCorner() throws {

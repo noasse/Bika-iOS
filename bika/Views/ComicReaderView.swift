@@ -6,6 +6,9 @@ import UIKit
 struct ComicReaderView: View {
     @State private var viewModel: ReaderViewModel
     @State private var currentPage = 0
+    /// The page named while scrolling. `currentPage`, the one at the top, is where reading
+    /// resumes.
+    @State private var mostVisiblePage = 0
     @State private var hasJumpedToStart = false
     @State private var pageLayout = ReaderPageLayoutStore()
     @State private var scrollAnchor = ReaderScrollAnchor()
@@ -231,6 +234,7 @@ struct ComicReaderView: View {
             endScrubbing()
             isAtChapterEnd = false
             turnTarget = nil
+            mostVisiblePage = 0
             // Loaded at once, the new pages take the place of the old ones without the reader
             // opening again.
             goToPage(0)
@@ -371,7 +375,7 @@ struct ComicReaderView: View {
     private var foldConsole: some View {
         ReaderFoldConsole(
             pages: viewModel.pages,
-            shown: shownPages,
+            shown: viewModel.readerMode == .vertical ? namedPage..<(namedPage + 1) : shownPages,
             isRightToLeft: readsRightToLeft,
             hasPreviousEpisode: viewModel.hasPreviousEpisode && !viewModel.isLoading,
             hasNextEpisode: viewModel.hasNextEpisode && !viewModel.isLoading,
@@ -759,6 +763,7 @@ struct ComicReaderView: View {
                     if oldWidth == newWidth {
                         // Opening: from another mode, or on the page saved last time.
                         scrollAnchor.moveToTop(ofPage: currentPage)
+                        updateMostVisiblePage()
                         if currentPage > 0 {
                             proxy.scrollTo(currentPage, anchor: .top)
                             restoreScrollAnchor(using: proxy, viewportSize: geometry.size)
@@ -772,12 +777,15 @@ struct ComicReaderView: View {
                 .onChange(of: pageJump) { _, jump in
                     guard let jump else { return }
                     scrollAnchor.moveToTop(ofPage: jump.page)
+                    updateMostVisiblePage()
                     restoreScrollAnchor(using: proxy, viewportSize: geometry.size)
                 }
             }
         }
+        // Pages take their real heights, or the viewport another shape, without any scrolling.
+        .onChange(of: findMostVisiblePage()) { updateMostVisiblePage() }
         .overlay {
-            ReaderScrollIndicatorLabel(drag: indicatorDrag, text: pageCounter(for: currentPage))
+            ReaderScrollIndicatorLabel(drag: indicatorDrag, text: pageCounter(for: namedPage))
         }
         // Standing half open, the pages scroll in the upright half only.
         .padding(.bottom, consoleInset)
@@ -791,8 +799,22 @@ struct ComicReaderView: View {
 
     /// The page at the top of the viewport is the one being read.
     private func scrollingReaderDidMove() {
-        guard !scrollAnchor.isRestoring, currentPage != scrollAnchor.pageIndex else { return }
-        currentPage = scrollAnchor.pageIndex
+        guard !scrollAnchor.isRestoring else { return }
+        updateMostVisiblePage()
+        if currentPage != scrollAnchor.pageIndex { currentPage = scrollAnchor.pageIndex }
+    }
+
+    private func updateMostVisiblePage() {
+        let page = findMostVisiblePage()
+        if mostVisiblePage != page { mostVisiblePage = page }
+    }
+
+    private func findMostVisiblePage() -> Int {
+        scrollAnchor.mostVisiblePage(
+            viewportHeight: contentSize.height - consoleInset,
+            pageCount: viewModel.pages.count,
+            pageHeight: { pageHeight(for: $0, viewportWidth: contentSize.width) }
+        )
     }
 
     private func scrolledPage(_ page: ComicPage, pageID: ReaderPageID?) -> some View {
@@ -1138,7 +1160,7 @@ struct ComicReaderView: View {
         if viewModel.readerMode == .vertical {
             HStack(spacing: 4) {
                 previousEpisodeButton
-                Text(pageCounter(for: currentPage))
+                Text(pageCounter(for: namedPage))
                     .font(.caption.weight(.medium).monospacedDigit())
                     .fixedSize()
                     .frame(minWidth: 56)
@@ -1215,13 +1237,18 @@ struct ComicReaderView: View {
 
     // MARK: - Progress
 
+    /// The page the counters show.
+    private var namedPage: Int {
+        viewModel.readerMode == .vertical ? mostVisiblePage : currentPage
+    }
+
     private var readsRightToLeft: Bool {
         viewModel.readerMode == .horizontal && pagingSettings.readsRightToLeft
     }
 
     private var progressRow: some View {
         ReaderProgressSlider(
-            page: currentPage,
+            page: namedPage,
             pageCount: viewModel.pages.count,
             isRightToLeft: readsRightToLeft,
             counter: pageCounter(for:),

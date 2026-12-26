@@ -60,6 +60,21 @@ final class ReaderScrollAnchor {
         isRestoring = false
     }
 
+    /// The page taking up most of the viewport, which is the one to name to the reader. The one
+    /// at the top, recorded here, may only have a strip left on screen.
+    func mostVisiblePage(viewportHeight: CGFloat, pageCount: Int, pageHeight: (Int) -> CGFloat) -> Int {
+        var best = (page: pageIndex, height: CGFloat.zero)
+        var top = -fraction * pageHeight(pageIndex)
+        for page in pageIndex..<max(pageCount, pageIndex + 1) where top < viewportHeight {
+            let bottom = top + pageHeight(page)
+            let visible = min(bottom, viewportHeight) - max(top, 0)
+            // Of pages equally visible, the first.
+            if visible > best.height + 0.5 { best = (page, visible) }
+            top = bottom
+        }
+        return best.page
+    }
+
     /// The anchor that makes `scrollTo` put the recorded point at the top of the viewport.
     ///
     /// `scrollTo` lines up the same relative point of the page and of the viewport:
