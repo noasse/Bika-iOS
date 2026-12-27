@@ -14,8 +14,8 @@ struct AuthorSearchResultsView: View {
         _viewModel = State(initialValue: ComicResultsViewModel(query: .author(author)))
     }
 
-    private var filteredComics: [Comic] {
-        let authorMatches = viewModel.comics.filter {
+    private func arrangeByAuthor(_ comics: [Comic]) -> [Comic] {
+        let authorMatches = comics.filter {
             SearchKeywordExpander.matchesExpandedName($0.author, query: author)
         }
         let visibleComics = blockedManager.filterComics(authorMatches)
@@ -46,27 +46,16 @@ struct AuthorSearchResultsView: View {
 
     var body: some View {
         PaginatedComicResultsView(
-            comics: filteredComics,
-            isLoading: viewModel.isLoading,
-            errorMessage: viewModel.errorMessage,
+            pager: viewModel.pager,
             emptyMessage: "暂无结果",
-            currentPage: viewModel.currentPage,
-            totalPages: viewModel.totalPages,
-            lastVisitedPage: viewModel.lastVisitedPage,
             pendingRestoreComicID: viewModel.pendingRestoreComicID,
             identifierPrefix: "author.result",
             onConsumePendingRestoreComicID: viewModel.consumePendingRestoreComicID,
             onRememberNavigationAnchor: viewModel.rememberNavigationAnchor(comicID:),
-            onLoadPage: viewModel.loadPage(_:),
-            onPrevPage: viewModel.prevPage,
-            onNextPage: viewModel.nextPage,
-            onRestoreLastPage: viewModel.goToLastVisited,
-            onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+            arrange: arrangeByAuthor,
             previewImageURL: $previewImageURL
         ) {
             sortBar
-        } leadingContent: { _, _ in
-            EmptyView()
         }
         .background(Color.mainBg(for: colorScheme))
         .navigationTitle(author)
@@ -112,33 +101,18 @@ struct TagSearchResultsView: View {
         _viewModel = State(initialValue: ComicResultsViewModel(query: .tag(keyword)))
     }
 
-    private var filteredComics: [Comic] {
-        blockedManager.filterComics(viewModel.comics)
-    }
-
     var body: some View {
         PaginatedComicResultsView(
-            comics: filteredComics,
-            isLoading: viewModel.isLoading,
-            errorMessage: viewModel.errorMessage,
+            pager: viewModel.pager,
             emptyMessage: "暂无结果",
-            currentPage: viewModel.currentPage,
-            totalPages: viewModel.totalPages,
-            lastVisitedPage: viewModel.lastVisitedPage,
             pendingRestoreComicID: viewModel.pendingRestoreComicID,
             identifierPrefix: "tag.result",
             onConsumePendingRestoreComicID: viewModel.consumePendingRestoreComicID,
             onRememberNavigationAnchor: viewModel.rememberNavigationAnchor(comicID:),
-            onLoadPage: viewModel.loadPage(_:),
-            onPrevPage: viewModel.prevPage,
-            onNextPage: viewModel.nextPage,
-            onRestoreLastPage: viewModel.goToLastVisited,
-            onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+            arrange: blockedManager.filterComics,
             previewImageURL: $previewImageURL
         ) {
             sortBar
-        } leadingContent: { _, _ in
-            EmptyView()
         }
         .background(Color.mainBg(for: colorScheme))
         .navigationTitle(keyword)

@@ -18,7 +18,8 @@ nonisolated struct ReaderFold: Equatable, Sendable {
 #if compiler(>=6.4.4)
         guard #available(iOS 27.1, *),
               let region = geometry.reservedRegions(kind: .division).first(where: \.isActive) else { return nil }
-        self.init(frame: region.frame)
+        // Whole points, so that measuring again after laying out from it changes nothing.
+        self.init(frame: region.frame.integral)
 #else
         return nil
 #endif

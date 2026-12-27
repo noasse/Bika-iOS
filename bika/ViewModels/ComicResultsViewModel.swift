@@ -102,24 +102,15 @@ nonisolated enum ComicResultsQuery: Sendable {
 
 @Observable
 final class ComicResultsViewModel {
-    var comics: [Comic] = []
-    var isLoading = false
-    var currentPage = 0
-    var totalPages = 1
+    let pager = ComicPager()
     var sortMode: SortMode = .defaultSort
-    var lastVisitedPage = 0
-    var errorMessage: String?
     var pendingRestoreComicID: String?
 
     let query: ComicResultsQuery
 
-    private let client: any APIClientProtocol
     private let keyValueStore: any KeyValueStore
     private let navigationStateStore: NavigationStateStore
-    private var activeRequestID = 0
-    private var initialPageToLoad: Int?
-    private var canonicalMetricsHydrationTask: Task<[String: ComicCanonicalMetrics], Never>?
-    private var canonicalMetricsHydrationRequestID: Int?
+    private var initialPage: Int
 
     init(
         query: ComicResultsQuery,
@@ -128,151 +119,66 @@ final class ComicResultsViewModel {
         navigationStateStore: NavigationStateStore = .shared
     ) {
         self.query = query
-        self.client = client
         self.keyValueStore = keyValueStore
         self.navigationStateStore = navigationStateStore
-        lastVisitedPage = keyValueStore.integer(forKey: query.pageStorageKey)
+        initialPage = max(keyValueStore.integer(forKey: query.pageStorageKey), 1)
 
         if let savedState = navigationStateStore.comicListState(for: query.restorationKey) {
             sortMode = SortMode(rawValue: savedState.sortModeRawValue) ?? .defaultSort
-            initialPageToLoad = max(savedState.currentPage, 1)
+            initialPage = max(savedState.currentPage, 1)
             pendingRestoreComicID = savedState.anchorComicID
+        }
+
+        pager.fetch = { [weak self] page in
+            guard let self else { return nil }
+            return try await query.loadPage(using: client, page: page, sort: sortMode).data?.comics
+        }
+        if query.requiresCanonicalMetrics {
+            pager.complete = { comics in
+                let metrics = await Self.loadCanonicalMetrics(
+                    for: comics,
+                    using: client,
+                    maximumConcurrentRequests: 4
+                )
+                return comics.map { comic in
+                    guard let metrics = metrics[comic.id] else { return comic }
+                    return comic.replacingCanonicalStats(
+                        totalViews: metrics.totalViews,
+                        totalLikes: metrics.totalLikes
+                    )
+                }
+            }
         }
     }
 
     func loadFirstPage() async {
-        guard comics.isEmpty else { return }
-        let initialPage = initialPageToLoad ?? max(lastVisitedPage, 1)
-        initialPageToLoad = nil
-        await loadPage(initialPage)
-    }
-
-    func loadPage(_ page: Int) async {
-        guard page >= 1 else { return }
-        let requestID = beginRequest()
-        let requestedSort = sortMode
-        errorMessage = nil
-
-        do {
-            let response = try await query.loadPage(using: client, page: page, sort: requestedSort)
-            guard requestID == activeRequestID else { return }
-
-            if let data = response.data {
-                comics = data.comics.docs
-                currentPage = data.comics.page
-                totalPages = data.comics.pages
-                lastVisitedPage = data.comics.page
-                saveNavigationState(anchorComicID: pendingRestoreComicID)
-                await hydrateCanonicalMetricsIfNeeded(requestID: requestID)
-            } else {
-                comics = []
-                currentPage = max(page, 1)
-                totalPages = 1
-                lastVisitedPage = currentPage
-                saveNavigationState(anchorComicID: pendingRestoreComicID)
-            }
-        } catch {
-            guard requestID == activeRequestID else { return }
-            errorMessage = error.localizedDescription
-        }
-
-        finishRequest(requestID)
-    }
-
-    func nextPage() async {
-        guard currentPage < totalPages else { return }
-        lastVisitedPage = currentPage
-        await loadPage(currentPage + 1)
-    }
-
-    func prevPage() async {
-        guard currentPage > 1 else { return }
-        lastVisitedPage = currentPage
-        await loadPage(currentPage - 1)
-    }
-
-    func goToLastVisited() async {
-        guard lastVisitedPage > 0, lastVisitedPage <= totalPages else { return }
-        await loadPage(lastVisitedPage)
+        guard pager.pages.isEmpty else { return }
+        await pager.load(initialPage)
     }
 
     func changeSort(_ mode: SortMode) async {
         guard mode != sortMode else { return }
         sortMode = mode
-        lastVisitedPage = currentPage
-        errorMessage = nil
-        comics = []
-        currentPage = 0
-        totalPages = 1
         pendingRestoreComicID = nil
-        saveNavigationState(anchorComicID: nil)
-        await loadPage(1)
+        pager.reset()
+        saveNavigationState()
+        await pager.load(1)
     }
 
     func persistPage() {
-        guard currentPage > 0 else { return }
-        keyValueStore.set(currentPage, forKey: query.pageStorageKey)
-        saveNavigationState(anchorComicID: pendingRestoreComicID)
+        guard pager.currentPage > 0 else { return }
+        keyValueStore.set(pager.currentPage, forKey: query.pageStorageKey)
+        saveNavigationState()
     }
 
     func rememberNavigationAnchor(comicID: String) {
         pendingRestoreComicID = comicID
-        saveNavigationState(anchorComicID: comicID)
+        saveNavigationState()
     }
 
     func consumePendingRestoreComicID() {
         pendingRestoreComicID = nil
-        saveNavigationState(anchorComicID: nil)
-    }
-
-    private func beginRequest() -> Int {
-        canonicalMetricsHydrationTask?.cancel()
-        canonicalMetricsHydrationTask = nil
-        canonicalMetricsHydrationRequestID = nil
-        activeRequestID += 1
-        isLoading = true
-        return activeRequestID
-    }
-
-    private func finishRequest(_ requestID: Int) {
-        guard requestID == activeRequestID else { return }
-        isLoading = false
-    }
-
-    private func hydrateCanonicalMetricsIfNeeded(requestID: Int) async {
-        guard query.requiresCanonicalMetrics, !comics.isEmpty else { return }
-
-        let sourceComics = comics
-        let client = self.client
-        let hydrationTask = Task {
-            await Self.loadCanonicalMetrics(
-                for: sourceComics,
-                using: client,
-                maximumConcurrentRequests: 4
-            )
-        }
-        canonicalMetricsHydrationTask = hydrationTask
-        canonicalMetricsHydrationRequestID = requestID
-
-        let metricsByComicID = await withTaskCancellationHandler {
-            await hydrationTask.value
-        } onCancel: {
-            hydrationTask.cancel()
-        }
-
-        if canonicalMetricsHydrationRequestID == requestID {
-            canonicalMetricsHydrationTask = nil
-            canonicalMetricsHydrationRequestID = nil
-        }
-
-        guard !Task.isCancelled, requestID == activeRequestID else { return }
-        comics = sourceComics.map { comic in
-            guard let metrics = metricsByComicID[comic.id] else { return comic }
-            return comic.replacingCanonicalStats(
-                totalViews: metrics.totalViews,
-                totalLikes: metrics.totalLikes
-            )
-        }
+        saveNavigationState()
     }
 
     private nonisolated static func loadCanonicalMetrics(
@@ -346,11 +252,11 @@ final class ComicResultsViewModel {
         }
     }
 
-    private func saveNavigationState(anchorComicID: String?) {
+    private func saveNavigationState() {
         let state = ComicListNavigationState(
-            currentPage: max(currentPage, lastVisitedPage),
+            currentPage: max(pager.currentPage, 1),
             sortModeRawValue: sortMode.rawValue,
-            anchorComicID: anchorComicID
+            anchorComicID: pendingRestoreComicID
         )
         navigationStateStore.saveComicListState(state, for: query.restorationKey)
     }

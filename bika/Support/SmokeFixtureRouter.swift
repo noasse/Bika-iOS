@@ -13,7 +13,7 @@ nonisolated enum SmokeFixtureRouter {
         let page = Int(queryItems.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
 
         if scenario == .longChapter, method == "GET" || path == "/comics/advanced-search",
-           let response = longChapterResponse(path: path) {
+           let response = longChapterResponse(path: path, page: page) {
             return response
         }
 
@@ -70,7 +70,7 @@ nonisolated enum SmokeFixtureRouter {
     }
 
     /// Only what `longChapter` changes; everything else falls through to the smoke fixtures.
-    private static func longChapterResponse(path: String) -> MockHTTPResponse? {
+    private static func longChapterResponse(path: String, page: Int) -> MockHTTPResponse? {
         func singlePage(_ docs: [[String: Any]]) -> [String: Any] {
             ["docs": docs, "total": docs.count, "limit": docs.count, "page": 1, "pages": 1]
         }
@@ -92,6 +92,13 @@ nonisolated enum SmokeFixtureRouter {
         if path == "/comics/advanced-search" {
             let docs = (1...12).map { comic(id: "comic-search-\($0)", title: "长篇漫画 \($0)") }
             return jsonResponse(data: ["comics": singlePage(docs)])
+        }
+
+        if path == "/comics" {
+            let docs = (1...20).map { comic(id: "comic-list-\(page)-\($0)", title: "第 \(page) 页的漫画 \($0)") }
+            return jsonResponse(data: ["comics": [
+                "docs": docs, "total": 240, "limit": 20, "page": page, "pages": 12,
+            ] as [String: Any]])
         }
 
         if path.contains("/pages") {
@@ -254,7 +261,7 @@ nonisolated enum SmokeFixtureRouter {
 
         return [
             "_id": id,
-            "title": titleMap[id] ?? "测试漫画",
+            "title": titleMap[id] ?? "测试漫画 \(id)",
             "author": "测试作者",
             "description": "用于 UI Smoke 的漫画详情",
             "chineseTeam": "测试汉化组",

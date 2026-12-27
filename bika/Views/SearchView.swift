@@ -16,10 +16,6 @@ struct SearchView: View {
         self.searchHistory = searchHistory ?? .shared
     }
 
-    private var filteredComics: [Comic] {
-        blockedManager.filterComics(viewModel.comics)
-    }
-
     private let quickCategories = [
         "嗶咔漢化", "全彩", "長篇", "同人",
         "純愛", "百合花園", "耽美花園", "偽娘哲學",
@@ -68,27 +64,16 @@ struct SearchView: View {
 
             if viewModel.hasSearched {
                 PaginatedComicResultsView(
-                    comics: filteredComics,
-                    isLoading: viewModel.isLoading,
-                    errorMessage: viewModel.errorMessage,
+                    pager: viewModel.pager,
                     emptyMessage: "没有找到相关漫画",
-                    currentPage: viewModel.currentPage,
-                    totalPages: viewModel.totalPages,
-                    lastVisitedPage: viewModel.lastVisitedPage,
                     pendingRestoreComicID: nil,
                     identifierPrefix: "search.result",
                     onConsumePendingRestoreComicID: {},
                     onRememberNavigationAnchor: { _ in },
-                    onLoadPage: viewModel.loadPage(_:),
-                    onPrevPage: viewModel.prevPage,
-                    onNextPage: viewModel.nextPage,
-                    onRestoreLastPage: viewModel.goToLastVisited,
-                    onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+                    arrange: blockedManager.filterComics,
                     previewImageURL: $previewImageURL
                 ) {
                     sortBar
-                } leadingContent: { _, _ in
-                    EmptyView()
                 }
             } else {
                 quickCategoriesGrid
@@ -194,7 +179,7 @@ struct SearchView: View {
 
     private var sortBar: some View {
         Group {
-            if viewModel.hasSearched && !viewModel.comics.isEmpty {
+            if viewModel.hasSearched && !viewModel.pager.pages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(searchSortOptions, id: \.mode) { option in

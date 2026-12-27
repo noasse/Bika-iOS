@@ -13,16 +13,20 @@ struct ComicDetailView: View {
     @State private var availableSize = CGSize.zero
     @State private var fold: ReaderFold?
     @Environment(\.colorScheme) private var colorScheme
+    /// The title over both is the list's.
+    private let isBesideList: Bool
     private let readingProgressManager: ReadingProgressManager
     private let readingHistoryManager: ReadingHistoryManager
 
     init(
         comicId: String,
         resumesReading: Bool = false,
+        isBesideList: Bool = false,
         readingProgressManager: ReadingProgressManager? = nil,
         readingHistoryManager: ReadingHistoryManager? = nil
     ) {
         self.comicId = comicId
+        self.isBesideList = isBesideList
         self.readingProgressManager = readingProgressManager ?? .shared
         self.readingHistoryManager = readingHistoryManager ?? .shared
         _isResumePending = State(initialValue: resumesReading)
@@ -46,8 +50,7 @@ struct ComicDetailView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { availableSize = $0 }
         .onGeometryChange(for: ReaderFold?.self) { ReaderFold(in: $0) } action: { fold = $0 }
         .background(Color.mainBg(for: colorScheme))
-        .navigationTitle("详情")
-        .navigationBarTitleDisplayMode(.inline)
+        .modifier(DetailTitle(isShown: !isBesideList))
         .alert("操作失败", isPresented: actionErrorIsPresented) {
             Button("确定", role: .cancel) {
                 viewModel.actionErrorMessage = nil
@@ -64,6 +67,7 @@ struct ComicDetailView: View {
                 readingProgressManager: readingProgressManager
             )
         }
+        .preference(key: ReaderIsOpenKey.self, value: showReader)
         .onChange(of: showReader) { _, isShowing in
             guard let detail = viewModel.detail else { return }
             if isShowing {
@@ -282,6 +286,20 @@ nonisolated struct ReadingStart: Equatable {
             episodeIndex = current
             pageIndex = progress.pageIndex
             title = "继续阅读 \(episodes[current].title) · 第 \(progress.pageIndex + 1) 页"
+        }
+    }
+}
+
+private struct DetailTitle: ViewModifier {
+    let isShown: Bool
+
+    func body(content: Content) -> some View {
+        if isShown {
+            content
+                .navigationTitle("详情")
+                .navigationBarTitleDisplayMode(.inline)
+        } else {
+            content
         }
     }
 }

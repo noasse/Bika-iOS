@@ -34,8 +34,8 @@ final class SearchViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.keyword, "冒烟关键字")
         XCTAssertEqual(viewModel.activeKeyword, "冒烟关键字")
-        XCTAssertEqual(viewModel.comics.first?.title, "Trimmed Result")
-        XCTAssertEqual(viewModel.currentPage, 1)
+        XCTAssertEqual(viewModel.pager.comics.first?.title, "Trimmed Result")
+        XCTAssertEqual(viewModel.pager.currentPage, 1)
     }
 
     func testSearchKeywordExpanderCreatesBracketAliasKeywords() {
@@ -97,11 +97,11 @@ final class SearchViewModelTests: XCTestCase {
 
         XCTAssertEqual(requestKeywords.value, ["生蚝（花生）", "生蚝", "花生"])
         XCTAssertEqual(
-            viewModel.comics.map(\.id),
+            viewModel.pager.comics.map(\.id),
             ["comic-full", "comic-shared", "comic-main", "comic-alias"]
         )
-        XCTAssertEqual(viewModel.currentPage, 1)
-        XCTAssertEqual(viewModel.totalPages, 1)
+        XCTAssertEqual(viewModel.pager.currentPage, 1)
+        XCTAssertEqual(viewModel.pager.totalPages, 1)
     }
 
     func testResetFinishesLoadingDiscardsStaleResultsAndStopsRemainingAliasRequests() async throws {
@@ -135,22 +135,22 @@ final class SearchViewModelTests: XCTestCase {
 
         let searchTask = Task { await viewModel.search() }
         await waitUntil { firstRequestStarted.value }
-        XCTAssertTrue(viewModel.isLoading)
+        XCTAssertTrue(viewModel.pager.isLoading)
 
         viewModel.reset()
 
-        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.pager.isLoading)
         XCTAssertFalse(viewModel.hasSearched)
-        XCTAssertTrue(viewModel.comics.isEmpty)
+        XCTAssertTrue(viewModel.pager.comics.isEmpty)
 
         await firstResponseGate.open()
         await searchTask.value
 
         XCTAssertEqual(requestKeywords.value, ["生蚝（花生）"])
-        XCTAssertTrue(viewModel.comics.isEmpty)
-        XCTAssertEqual(viewModel.currentPage, 0)
-        XCTAssertNil(viewModel.errorMessage)
-        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertTrue(viewModel.pager.comics.isEmpty)
+        XCTAssertEqual(viewModel.pager.currentPage, 0)
+        XCTAssertNil(viewModel.pager.errorMessage)
+        XCTAssertFalse(viewModel.pager.isLoading)
     }
 
     func testNextPageUsesActiveKeywordInsteadOfEditedKeyword() async throws {
@@ -185,11 +185,10 @@ final class SearchViewModelTests: XCTestCase {
         await viewModel.search()
 
         viewModel.keyword = "bar"
-        await viewModel.nextPage()
+        await viewModel.pager.loadNext()
 
         XCTAssertEqual(requestKeywords.value, ["foo", "foo"])
-        XCTAssertEqual(viewModel.currentPage, 2)
-        XCTAssertEqual(viewModel.comics.first?.title, "Page 2")
+        XCTAssertEqual(viewModel.pager.comics.map(\.title), ["Page 1", "Page 2"])
     }
 
     func testPersistPageUsesActiveKeywordKey() async throws {
@@ -214,7 +213,9 @@ final class SearchViewModelTests: XCTestCase {
         let viewModel = SearchViewModel(client: client, keyValueStore: store)
         viewModel.keyword = "persist"
         await viewModel.search()
-        await viewModel.nextPage()
+        await viewModel.pager.loadNext()
+        // Scrolled to.
+        viewModel.pager.currentPage = 2
         viewModel.persistPage()
 
         XCTAssertEqual(store.integer(forKey: "lastPage_search_persist"), 2)
@@ -232,7 +233,7 @@ final class SearchViewModelTests: XCTestCase {
         await viewModel.search()
 
         XCTAssertFalse(viewModel.hasSearched)
-        XCTAssertTrue(viewModel.comics.isEmpty)
+        XCTAssertTrue(viewModel.pager.comics.isEmpty)
     }
 }
 

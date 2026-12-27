@@ -1,101 +1,218 @@
 import SwiftUI
 
-// Floating pagination buttons overlay at the bottom of the screen
-struct PaginationButtons: View {
-    let currentPage: Int
-    let totalPages: Int
-    let isLoading: Bool
-    let onPrev: () -> Void
-    let onNext: () -> Void
+/// Down the trailing side of a list: where in it the reader is, and the pages either side.
+struct ComicPageControls: View {
+    let pager: ComicPager
+    /// To the page before or after.
+    let onTurn: (Int) -> Void
+    /// To any page.
+    let onJump: (Int) -> Void
+    let onGoBack: () -> Void
+
+    @State private var showsPicker = false
 
     var body: some View {
-        HStack {
-            // Previous — circular button
-            Button(action: onPrev) {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(currentPage <= 1 ? .tertiary : .primary)
+        VStack(spacing: 10) {
+            if let returnPage = pager.returnPage, returnPage != pager.currentPage {
+                Button(action: onGoBack) {
+                    VStack(spacing: 1) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.caption.weight(.semibold))
+                        Text("\(returnPage)")
+                            .font(.caption2.monospacedDigit())
+                    }
                     .frame(width: 48, height: 48)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-            }
-            .disabled(currentPage <= 1 || isLoading)
-            .accessibilityIdentifier("pagination.previous")
-
-            Spacer()
-
-            if isLoading {
-                ProgressView()
-                    .frame(width: 48, height: 48)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                    .contentShape(Circle())
+                }
+                .floatingGlass(in: Circle())
+                .disabled(pager.isLoading)
+                .accessibilityLabel("回到第 \(returnPage) 页")
+                .accessibilityIdentifier("pagination.return")
+                .transition(.scale.combined(with: .opacity))
             }
 
-            Spacer()
+            VStack(spacing: 0) {
+                turnButton(
+                    "上一页",
+                    icon: "chevron.up",
+                    isEnabled: pager.currentPage > 1,
+                    isLoading: pager.isLoadingPrevious
+                ) { onTurn(pager.currentPage - 1) }
+                    .accessibilityIdentifier("pagination.previous")
 
-            // Next — circular button
-            Button(action: onNext) {
-                Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(currentPage >= totalPages ? .tertiary : .primary)
-                    .frame(width: 48, height: 48)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                Button {
+                    showsPicker = true
+                } label: {
+                    VStack(spacing: 3) {
+                        Text("\(pager.currentPage)")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                        Capsule()
+                            .fill(.primary.opacity(0.3))
+                            .frame(width: 16, height: 1)
+                        Text("\(pager.totalPages)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 4)
+                    .frame(width: 48, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("第 \(pager.currentPage) 页，共 \(pager.totalPages) 页")
+                .accessibilityHint("选择页码")
+                .accessibilityIdentifier("pagination.pageIndicator")
+                .popover(isPresented: $showsPicker, arrowEdge: .trailing) {
+                    ComicPagePicker(currentPage: pager.currentPage, totalPages: pager.totalPages) { page in
+                        showsPicker = false
+                        onJump(page)
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
+
+                // The next page is usually on its way already, being near the end of this one.
+                turnButton(
+                    "下一页",
+                    icon: "chevron.down",
+                    isEnabled: pager.currentPage < pager.totalPages,
+                    isLoading: pager.isLoadingNext && !pager.contains(pager.currentPage + 1)
+                ) { onTurn(pager.currentPage + 1) }
+                    .accessibilityIdentifier("pagination.next")
             }
-            .disabled(currentPage >= totalPages || isLoading)
-            .accessibilityIdentifier("pagination.next")
+            .floatingGlass(in: Capsule())
         }
-        .padding(.horizontal, 40)
-        .padding(.bottom, 16)
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.25), value: pager.returnPage)
+    }
+
+    private func turnButton(
+        _ title: String,
+        icon: String,
+        isEnabled: Bool,
+        isLoading: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Group {
+                if isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: icon)
+                        .font(.body.weight(.semibold))
+                }
+            }
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+        }
+        .disabled(!isEnabled || isLoading || pager.isLoading)
+        .opacity(isEnabled ? 1 : 0.3)
+        .accessibilityLabel(title)
     }
 }
 
-// Tappable page indicator for toolbar — tap to input page and jump
-struct PageJumpToolbarItem: View {
+/// Any page of a list: roughly with the slider, exactly with the buttons or by typing.
+private struct ComicPagePicker: View {
     let currentPage: Int
     let totalPages: Int
-    let lastVisitedPage: Int
-    let isLoading: Bool
-    let onGoToPage: (Int) -> Void
-    let onRestoreLast: () -> Void
+    let onPick: (Int) -> Void
 
-    @State private var showPageInput = false
-    @State private var pageInputText = ""
+    @State private var page: Int
+    @State private var text: String
+    @FocusState private var isTyping: Bool
+
+    init(currentPage: Int, totalPages: Int, onPick: @escaping (Int) -> Void) {
+        self.currentPage = currentPage
+        self.totalPages = totalPages
+        self.onPick = onPick
+        _page = State(initialValue: currentPage)
+        _text = State(initialValue: "\(currentPage)")
+    }
+
+    /// `nil` while what is typed is not a page of the list.
+    private var chosenPage: Int? {
+        guard isTyping else { return page }
+        return Int(text).flatMap { (1...totalPages).contains($0) ? $0 : nil }
+    }
 
     var body: some View {
-        HStack(spacing: 6) {
-            // Restore button
-            if lastVisitedPage > 0 && lastVisitedPage != currentPage {
-                Button(action: onRestoreLast) {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.caption2)
-                }
-                .disabled(isLoading)
+        VStack(spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField("页码", text: $text)
+                    .font(.title.weight(.semibold).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numberPad)
+                    .focused($isTyping)
+                    .frame(width: 100)
+                    .accessibilityIdentifier("pagination.pageField")
+                Text("/ \(totalPages) 页")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 100, alignment: .leading)
             }
 
-            // Tappable page number
+            HStack(spacing: 4) {
+                stepButton("minus", by: -1)
+                Slider(
+                    value: Binding(get: { Double(page) }, set: { choose(Int($0.rounded())) }),
+                    in: 1...Double(max(totalPages, 2))
+                )
+                .tint(Color.accentPink)
+                .sensoryFeedback(.selection, trigger: page)
+                .accessibilityIdentifier("pagination.slider")
+                stepButton("plus", by: 1)
+            }
+
             Button {
-                pageInputText = "\(currentPage)"
-                showPageInput = true
+                if let chosenPage { onPick(chosenPage) }
             } label: {
-                Text("\(currentPage)/\(totalPages)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                Text(chosenPage.map { "前往第 \($0) 页" } ?? "没有这一页")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.accentPink, in: Capsule())
+                    .contentShape(Capsule())
             }
-            .accessibilityIdentifier("pagination.pageIndicator")
+            .disabled(chosenPage == nil || chosenPage == currentPage)
+            .opacity(chosenPage == nil || chosenPage == currentPage ? 0.45 : 1)
+            .accessibilityIdentifier("pagination.go")
         }
-        .alert("跳转到页面", isPresented: $showPageInput) {
-            TextField("页码 (1-\(totalPages))", text: $pageInputText)
-                .keyboardType(.numberPad)
-            Button("跳转") {
-                if let page = Int(pageInputText), page >= 1, page <= totalPages {
-                    onGoToPage(page)
-                }
-            }
-            Button("取消", role: .cancel) {}
+        .buttonStyle(.plain)
+        .padding(18)
+        .frame(width: 300)
+        .onChange(of: text) { _, _ in
+            if isTyping, let chosenPage { page = chosenPage }
+        }
+    }
+
+    private func stepButton(_ icon: String, by step: Int) -> some View {
+        Button {
+            choose(page + step)
+        } label: {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonRepeatBehavior(.enabled)
+        .disabled(!(1...totalPages).contains(page + step))
+        .accessibilityLabel(step < 0 ? "减一页" : "加一页")
+    }
+
+    private func choose(_ newPage: Int) {
+        isTyping = false
+        page = min(max(newPage, 1), totalPages)
+        text = "\(page)"
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func floatingGlass(in shape: some Shape) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
         }
     }
 }
