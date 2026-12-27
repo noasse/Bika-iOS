@@ -51,6 +51,18 @@ final class ReaderScrollIndicatorDrag {
     }
 }
 
+/// Clears the way for the page label, which goes down the same side.
+struct ReaderHiddenByIndicatorDrag: ViewModifier {
+    let drag: ReaderScrollIndicatorDrag
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(drag.fingerY == nil ? 1 : 0)
+            .allowsHitTesting(drag.fingerY == nil)
+            .animation(.easeOut(duration: 0.2), value: drag.fingerY == nil)
+    }
+}
+
 /// The page being passed, beside the finger on the scroll indicator. A view of its own, so that
 /// following the finger redraws this and not the reader.
 struct ReaderScrollIndicatorLabel: View {

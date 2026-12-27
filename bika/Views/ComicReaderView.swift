@@ -40,6 +40,10 @@ struct ComicReaderView: View {
     @State private var scrubFullPages: Range<Int>?
     @State private var scrubRestTask: Task<Void, Never>?
     @State private var toolbarMinX: CGFloat = 0
+    /// How wide a column the status bar takes down the trailing edge, as on an unfolded iPhone
+    /// Duo on its side. Zero anywhere else, a notch held sideways included: that insets both
+    /// edges alike.
+    @State private var statusColumnWidth: CGFloat = 0
     /// Set while the top row can share a line with the status bar.
     @State private var topRowPlacement: ReaderTopRowPlacement?
     /// Debug builds: draw what the translation pipeline recognises on each page.
@@ -1047,6 +1051,12 @@ struct ComicReaderView: View {
         } action: { minX in
             toolbarMinX = minX
         }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            let insets = geometry.safeAreaInsets
+            return insets.trailing - insets.leading > 40 ? insets.trailing.rounded() : 0
+        } action: { width in
+            statusColumnWidth = width
+        }
         .ignoresSafeArea(edges: topRowPlacement == nil ? [] : .top)
         // The status bar is white too, and has no backdrop of its own.
         .background(alignment: .top) {
@@ -1156,23 +1166,78 @@ struct ComicReaderView: View {
         fold.flatMap { $0.isVertical ? $0 : nil }
     }
 
-    /// One row. Held like a book, it splits either side of the crease instead of crossing it.
-    /// Scrolling has the scroll indicator to get around with, so the row only says where.
+    /// Down the side the pages scroll along, leaving the bottom of the screen to them. The scroll
+    /// indicator beside it is what moves through the chapter, so this only says where.
+    private var sideControls: some View {
+        VStack(spacing: 0) {
+            sideEpisodeButton(
+                "上一章",
+                icon: "backward.end.fill",
+                isAvailable: viewModel.hasPreviousEpisode
+            ) {
+                currentPage = 0
+                viewModel.previousEpisode()
+            }
+            .accessibilityIdentifier("reader.previousEpisode")
+
+            VStack(spacing: 3) {
+                Text("\(namedPage + 1)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                Capsule()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: 16, height: 1)
+                Text("\(viewModel.pages.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(pageCounter(for: namedPage))
+            .accessibilityAddTraits(.isStaticText)
+
+            sideEpisodeButton(
+                "下一章",
+                icon: "forward.end.fill",
+                isAvailable: viewModel.hasNextEpisode
+            ) {
+                currentPage = 0
+                viewModel.nextEpisode()
+            }
+            .accessibilityIdentifier("reader.nextEpisode")
+        }
+        .frame(width: 48)
+        .readerGlass()
+        .modifier(ReaderHiddenByIndicatorDrag(drag: indicatorDrag))
+    }
+
+    private func sideEpisodeButton(
+        _ title: String,
+        icon: String,
+        isAvailable: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.subheadline)
+                .rotationEffect(.degrees(90))
+                .frame(width: 48, height: 52)
+                .contentShape(Rectangle())
+        }
+        .disabled(!isAvailable || viewModel.isLoading)
+        .opacity(isAvailable ? 1 : 0.35)
+        .accessibilityLabel(title)
+    }
+
+    /// Held like a book, the row splits either side of the crease instead of crossing it.
     @ViewBuilder
     private var bottomControls: some View {
         if viewModel.readerMode == .vertical {
-            HStack(spacing: 4) {
-                previousEpisodeButton
-                Text(pageCounter(for: namedPage))
-                    .font(.caption.weight(.medium).monospacedDigit())
-                    .fixedSize()
-                    .frame(minWidth: 56)
-                nextEpisodeButton
-            }
-            .frame(height: 48)
-            .readerGlass()
-            .frame(width: verticalFold.map { max($0.frame.minX - toolbarMinX - 16, 0) })
-            .frame(maxWidth: .infinity, alignment: verticalFold == nil ? .center : .leading)
+            sideControls
+                // Clear of the scroll indicator, and within a thumb's reach. Where the clock has a
+                // column of its own, in that column.
+                .padding(.trailing, 8)
+                .offset(x: statusColumnWidth)
+                .padding(.bottom, 56)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         } else if let verticalFold {
             HStack(spacing: 0) {
                 progressRow
