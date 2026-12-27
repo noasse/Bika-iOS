@@ -122,24 +122,27 @@ Task {
 
 核心类型：
 
+- [ComicPager.swift](bika/ViewModels/ComicPager.swift)：各页接成一条连续列表的分页状态机
 - [ComicResultsViewModel.swift](bika/ViewModels/ComicResultsViewModel.swift)
 - [PaginatedComicResultsView.swift](bika/Views/Helpers/PaginatedComicResultsView.swift)
+- [ComicSplitView.swift](bika/Views/Helpers/ComicSplitView.swift)：宽屏（如横向展开的 iPhone Duo）列表与详情左右分栏，其余情况推入详情
 
 当前已经复用到：
 
 - 收藏列表
 - 作者结果页
 - 标签结果页
-- 搜索结果页的 UI 壳
-- 分类列表页也已部分与其对齐
+- 搜索结果页
+- 分类列表页
 
 统一后的公共行为包括：
 
 - 加载态
 - 空态
 - 错误态
-- 分页按钮
-- 页码跳转
+- 滑到底自动接下一页，页与页之间有分隔
+- 右侧竖条：上一页、下一页、选页，以及跳页后返回
+- 翻页失败的提示与重试
 - 排序切换
 - 返回定位恢复
 - 上次页码恢复

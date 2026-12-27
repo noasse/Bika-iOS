@@ -18,7 +18,8 @@
   - `APIClient` 业务错误、401、无 token、解码错误、请求头
   - `AuthViewModel` 登录、登出、token 校验回退
   - `SearchViewModel` 搜索关键词 trim、分页持久化
-  - `ComicResultsViewModel` 统一分页列表的翻页、排序、恢复
+  - `ComicPager` 连续分页：两端加载、去重、失败重试、跳页与返回、当前页判定
+  - `ComicResultsViewModel` 统一分页列表的排序、恢复与作者页统计补全
   - `CommentsViewModel` / `ChildCommentsViewModel` 的分页边界与失败路径
   - `CommentModels` 的关键字段严格解码、非关键字段宽容降级
   - `ReaderViewModel` 的章节切换、旧任务失效、模式持久化

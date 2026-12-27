@@ -65,8 +65,9 @@ Bika is built around real reading workflows instead of isolated UI demos. It cov
 
 | Area | What It Does |
 | --- | --- |
-| Discovery | Browse categories, rankings, recommendations, tags, authors, and sorted search results with pagination and restoration. |
-| Reading | Read with horizontal paging or vertical scrolling, stable image sizing and caching, persisted chapter/page position, and continue where you left off. |
+| Discovery | Browse categories, rankings, recommendations, tags, authors, and sorted search results. Lists run on from page to page, with a side control to turn or pick pages, and reopen where you left them. Continue reading from home; recent searches are remembered. |
+| Reading | Read with horizontal paging or vertical scrolling, stable image sizing and caching, persisted chapter/page position, reading on into the next chapter, and continue where you left off. |
+| iPhone Duo | Adapted to the foldable: opened out on its side, lists sit beside the comic and the reader shows two pages clear of the crease; half open, the lower half becomes a console. Turning or folding keeps your place. |
 | Community | Browse comments and child comments, with like and reply actions wired into the app flow. |
 | Library | Manage favourites, reading history, theme mode, image quality, and content filtering settings. |
 | Cloud Sync | Optionally sync history between iOS and macOS through a private self-hosted HTTPS endpoint. |
@@ -89,10 +90,12 @@ flowchart LR
 
 ### Shared Paginated Results
 
-Several list-based pages reuse one pagination model instead of carrying separate state machines in every screen.
+The category, search, author, tag, and favourites lists reuse one pagination model instead of carrying separate state machines in every screen. `ComicPager` joins the pages into one continuous list: it loads more at either end, drops comics repeated across pages, can retry a failed page, and can undo a jump. On wide screens `ComicSplitView` shows the picked comic beside the list; elsewhere it is pushed.
 
+- [ComicPager.swift](bika/ViewModels/ComicPager.swift)
 - [ComicResultsViewModel.swift](bika/ViewModels/ComicResultsViewModel.swift)
 - [PaginatedComicResultsView.swift](bika/Views/Helpers/PaginatedComicResultsView.swift)
+- [ComicSplitView.swift](bika/Views/Helpers/ComicSplitView.swift)
 
 ### Composed Comic Detail
 
@@ -183,7 +186,7 @@ Inside `bika/`:
 
 | Tool | Version or Destination |
 | --- | --- |
-| Xcode | `26.5` |
+| Xcode | `26.5`; `27.1` or later for iPhone Duo |
 | iOS Simulator | `iPhone 17` |
 | macOS destination | `My Mac` |
 
