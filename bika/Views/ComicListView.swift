@@ -14,33 +14,18 @@ struct ComicListView: View {
         _viewModel = State(initialValue: ComicListViewModel(category: category))
     }
 
-    private var filteredComics: [Comic] {
-        blockedManager.filterComics(viewModel.comics)
-    }
-
     var body: some View {
         PaginatedComicResultsView(
-            comics: filteredComics,
-            isLoading: viewModel.isLoading,
-            errorMessage: viewModel.errorMessage,
+            pager: viewModel.pager,
             emptyMessage: "暂无结果",
-            currentPage: viewModel.currentPage,
-            totalPages: viewModel.totalPages,
-            lastVisitedPage: viewModel.lastVisitedPage,
             pendingRestoreComicID: viewModel.pendingRestoreComicID,
             identifierPrefix: "comicList.result",
             onConsumePendingRestoreComicID: viewModel.consumePendingRestoreComicID,
             onRememberNavigationAnchor: viewModel.rememberNavigationAnchor(comicID:),
-            onLoadPage: viewModel.loadPage(_:),
-            onPrevPage: viewModel.prevPage,
-            onNextPage: viewModel.nextPage,
-            onRestoreLastPage: viewModel.goToLastVisited,
-            onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+            arrange: blockedManager.filterComics,
             previewImageURL: $previewImageURL
         ) {
             sortBar
-        } leadingContent: { _, _ in
-            EmptyView()
         }
         .background(Color.mainBg(for: colorScheme))
         .navigationTitle(category)

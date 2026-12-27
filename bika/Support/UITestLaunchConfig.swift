@@ -3,6 +3,9 @@ import Foundation
 nonisolated struct UITestLaunchConfig: Sendable {
     nonisolated enum Scenario: String, Sendable {
         case smoke
+        /// A chapter of twelve numbered pages and enough comics and categories to fill a wide
+        /// screen, for checking layout across window sizes.
+        case longChapter
     }
 
     static let enabledArgument = "-ui-testing"

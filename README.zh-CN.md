@@ -65,8 +65,9 @@ Bika 不是只展示几个独立页面的 Demo，而是围绕真实阅读流程�
 
 | 模块 | 能力 |
 | --- | --- |
-| 内容发现 | 分类、排行榜、推荐、标签、作者，以及支持排序、分页和恢复的搜索结果。 |
-| 阅读器 | 横向翻页与纵向滚动两种阅读模式，稳定的图片尺寸与缓存，持久化章节和页码，并支持继续阅读。 |
+| 内容发现 | 分类、排行榜、推荐、标签、作者，以及支持排序的搜索结果；列表往下滑自动接上下一页，右侧竖条可翻页、选页，并回到上次的位置。首页可继续阅读，搜索会记住最近的关键词。 |
+| 阅读器 | 横向翻页与纵向滚动两种阅读模式，稳定的图片尺寸与缓存，持久化章节和页码，读到章末可接着读下一章，并支持继续阅读。 |
+| iPhone Duo | 适配折叠屏：展开横放时列表与详情左右分栏、阅读器双页显示并避开折痕；半折时下半屏变成操作台；旋转和开合都不丢位置。 |
 | 社区 | 评论与子评论浏览，串联点赞和回复动作。 |
 | 书架 | 收藏、历史记录、主题模式、图片质量和内容过滤设置。 |
 | 云端同步 | 可选的私人云端历史同步，让 iOS 与 macOS 共用自建 HTTPS 服务端。 |
@@ -89,10 +90,12 @@ flowchart LR
 
 ### 统一的分页漫画结果模式
 
-多个列表型页面复用同一套分页逻辑，而不是每个页面各自维护一份独立状态机。
+分类、搜索、作者、标签和收藏列表复用同一套分页逻辑，而不是每个页面各自维护一份独立状态机。`ComicPager` 把各页接成一条连续的列表：在两端继续加载、跨页去重、失败可重试、跳页后可返回。宽屏上 `ComicSplitView` 把选中的漫画放在列表旁边，其他情况下推入详情页。
 
+- [ComicPager.swift](bika/ViewModels/ComicPager.swift)
 - [ComicResultsViewModel.swift](bika/ViewModels/ComicResultsViewModel.swift)
 - [PaginatedComicResultsView.swift](bika/Views/Helpers/PaginatedComicResultsView.swift)
+- [ComicSplitView.swift](bika/Views/Helpers/ComicSplitView.swift)
 
 ### 组合式详情页结构
 
@@ -183,7 +186,7 @@ macOS 应用代码位于 `BikaMacos/`，复用现有模型、网络层、依赖�
 
 | 工具 | 版本或目标 |
 | --- | --- |
-| Xcode | `26.5` |
+| Xcode | `26.5`；适配 iPhone Duo 需要 `27.1` 以上 |
 | iOS Simulator | `iPhone 17` |
 | macOS 运行目标 | `My Mac` |
 

@@ -6,13 +6,14 @@ struct SearchView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let blockedManager: BlockedCategoriesManager
+    private let searchHistory: SearchHistoryStore
 
-    init(blockedManager: BlockedCategoriesManager = .shared) {
+    init(
+        blockedManager: BlockedCategoriesManager = .shared,
+        searchHistory: SearchHistoryStore? = nil
+    ) {
         self.blockedManager = blockedManager
-    }
-
-    private var filteredComics: [Comic] {
-        blockedManager.filterComics(viewModel.comics)
+        self.searchHistory = searchHistory ?? .shared
     }
 
     private let quickCategories = [
@@ -41,7 +42,9 @@ struct SearchView: View {
                     .accessibilityIdentifier("search.keywordField")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.search)
                     .onSubmit {
+                        searchHistory.record(viewModel.keyword)
                         Task { await viewModel.search() }
                     }
                 if !viewModel.keyword.isEmpty {
@@ -61,27 +64,16 @@ struct SearchView: View {
 
             if viewModel.hasSearched {
                 PaginatedComicResultsView(
-                    comics: filteredComics,
-                    isLoading: viewModel.isLoading,
-                    errorMessage: viewModel.errorMessage,
+                    pager: viewModel.pager,
                     emptyMessage: "没有找到相关漫画",
-                    currentPage: viewModel.currentPage,
-                    totalPages: viewModel.totalPages,
-                    lastVisitedPage: viewModel.lastVisitedPage,
                     pendingRestoreComicID: nil,
                     identifierPrefix: "search.result",
                     onConsumePendingRestoreComicID: {},
                     onRememberNavigationAnchor: { _ in },
-                    onLoadPage: viewModel.loadPage(_:),
-                    onPrevPage: viewModel.prevPage,
-                    onNextPage: viewModel.nextPage,
-                    onRestoreLastPage: viewModel.goToLastVisited,
-                    onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+                    arrange: blockedManager.filterComics,
                     previewImageURL: $previewImageURL
                 ) {
                     sortBar
-                } leadingContent: { _, _ in
-                    EmptyView()
                 }
             } else {
                 quickCategoriesGrid
@@ -96,6 +88,11 @@ struct SearchView: View {
     private var quickCategoriesGrid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if !searchHistory.keywords.isEmpty {
+                    recentSearches
+                        .padding(.bottom, 6)
+                }
+
                 Text("常用分类")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.secondaryText(for: colorScheme))
@@ -124,6 +121,52 @@ struct SearchView: View {
         }
     }
 
+    private var recentSearches: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("最近搜索")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.secondaryText(for: colorScheme))
+                Spacer()
+                Button("清空") { searchHistory.clear() }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondaryText(for: colorScheme))
+                    .frame(minWidth: 44, minHeight: 36, alignment: .trailing)
+                    .accessibilityIdentifier("search.history.clear")
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(searchHistory.keywords, id: \.self) { keyword in
+                        Button {
+                            viewModel.keyword = keyword
+                            searchHistory.record(keyword)
+                            Task { await viewModel.search() }
+                        } label: {
+                            Label(keyword, systemImage: "clock")
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(Color.cardBg(for: colorScheme), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("search.history.\(keyword)")
+                        .contextMenu {
+                            Button("删除", systemImage: "trash", role: .destructive) {
+                                searchHistory.remove(keyword)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
     private var searchSortOptions: [(mode: SortMode, label: String)] {
         [
             (.defaultSort, "默认"),
@@ -136,7 +179,7 @@ struct SearchView: View {
 
     private var sortBar: some View {
         Group {
-            if viewModel.hasSearched && !viewModel.comics.isEmpty {
+            if viewModel.hasSearched && !viewModel.pager.pages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(searchSortOptions, id: \.mode) { option in

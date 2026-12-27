@@ -742,6 +742,40 @@ final nonisolated class FixtureImageDataLoader: @unchecked Sendable, ImageDataLo
     }()
 
     func data(from url: URL) async throws -> Data {
-        Self.placeholderImageData
+        #if canImport(UIKit)
+        let name = url.deletingPathExtension().lastPathComponent
+        if name.hasPrefix("numbered-"), let number = Int(name.dropFirst("numbered-".count)) {
+            return Self.numberedPageData(number)
+        }
+        #endif
+        return Self.placeholderImageData
     }
+
+    #if canImport(UIKit)
+    /// A page with manga proportions that says which page it is, and whose border and corner
+    /// marks show whether all of it is on screen.
+    private static func numberedPageData(_ number: Int) -> Data {
+        let size = CGSize(width: 800, height: 1130)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor(hue: CGFloat(number % 12) / 12, saturation: 0.25, brightness: 1, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setStroke()
+            let border = UIBezierPath(rect: CGRect(origin: .zero, size: size).insetBy(dx: 12, dy: 12))
+            border.lineWidth = 12
+            border.stroke()
+            let text = "\(number)" as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 420, weight: .bold),
+                .foregroundColor: UIColor.black,
+            ]
+            let textSize = text.size(withAttributes: attributes)
+            text.draw(
+                at: CGPoint(x: (size.width - textSize.width) / 2, y: (size.height - textSize.height) / 2),
+                withAttributes: attributes
+            )
+        }
+    }
+    #endif
 }

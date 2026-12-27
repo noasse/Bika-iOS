@@ -12,35 +12,20 @@ struct FavouritesView: View {
         _viewModel = State(initialValue: ComicResultsViewModel(query: .favourites))
     }
 
-    private var filteredComics: [Comic] {
-        blockedManager.filterComics(viewModel.comics)
-    }
-
     var body: some View {
         PaginatedComicResultsView(
-            comics: filteredComics,
-            isLoading: viewModel.isLoading,
-            errorMessage: viewModel.errorMessage,
+            pager: viewModel.pager,
             emptyMessage: "暂无收藏",
-            currentPage: viewModel.currentPage,
-            totalPages: viewModel.totalPages,
-            lastVisitedPage: viewModel.lastVisitedPage,
             pendingRestoreComicID: viewModel.pendingRestoreComicID,
             identifierPrefix: "favourites.result",
             onConsumePendingRestoreComicID: viewModel.consumePendingRestoreComicID,
             onRememberNavigationAnchor: viewModel.rememberNavigationAnchor(comicID:),
-            onLoadPage: viewModel.loadPage(_:),
-            onPrevPage: viewModel.prevPage,
-            onNextPage: viewModel.nextPage,
-            onRestoreLastPage: viewModel.goToLastVisited,
-            onRetry: { await viewModel.loadPage(max(viewModel.currentPage, 1)) },
+            arrange: blockedManager.filterComics,
             previewImageURL: $previewImageURL
         ) {
-            if viewModel.currentPage > 0 {
+            if viewModel.pager.currentPage > 0 {
                 sortBar
             }
-        } leadingContent: { _, _ in
-            EmptyView()
         }
         .background(Color.mainBg(for: colorScheme))
         .navigationTitle("我的收藏")

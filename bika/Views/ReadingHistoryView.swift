@@ -17,7 +17,7 @@ struct ReadingHistoryView: View {
                     .foregroundStyle(Color.secondaryText(for: colorScheme))
                     .frame(maxWidth: .infinity, minHeight: 300)
             } else {
-                LazyVStack(spacing: 10) {
+                LazyVGrid(columns: .comicCards, spacing: 10) {
                     ForEach(historyManager.items) { item in
                         NavigationLink {
                             ComicDetailView(comicId: item.comicId)

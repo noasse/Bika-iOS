@@ -87,7 +87,7 @@ struct LeaderboardView: View {
                     .frame(height: 0)
                     .id(topAnchorID)
 
-                LazyVStack(spacing: 10) {
+                LazyVGrid(columns: .comicCards, spacing: 10) {
                     ForEach(Array(filteredComics.enumerated()), id: \.element.id) { index, comic in
                         NavigationLink {
                             ComicDetailView(comicId: comic.id)

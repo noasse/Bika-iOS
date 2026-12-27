@@ -55,10 +55,10 @@ final class ComicResultsViewModelTests: XCTestCase {
         await viewModel.loadFirstPage()
 
         XCTAssertEqual(viewModel.sortMode, .liked)
-        XCTAssertEqual(viewModel.currentPage, 2)
-        XCTAssertEqual(viewModel.totalPages, 3)
+        XCTAssertEqual(viewModel.pager.currentPage, 2)
+        XCTAssertEqual(viewModel.pager.totalPages, 3)
         XCTAssertEqual(viewModel.pendingRestoreComicID, "comic-2")
-        XCTAssertEqual(viewModel.comics.map(\.id), ["comic-2"])
+        XCTAssertEqual(viewModel.pager.comics.map(\.id), ["comic-2"])
     }
 
     func testPersistPageRestoresLastVisitedPageForNewViewModel() async {
@@ -79,7 +79,7 @@ final class ComicResultsViewModelTests: XCTestCase {
             keyValueStore: store,
             navigationStateStore: navigationStateStore
         )
-        await viewModel.loadPage(2)
+        await viewModel.pager.load(2)
         viewModel.rememberNavigationAnchor(comicID: "comic-2")
         viewModel.persistPage()
 
@@ -93,9 +93,9 @@ final class ComicResultsViewModelTests: XCTestCase {
         )
         await restored.loadFirstPage()
 
-        XCTAssertEqual(restored.currentPage, 2)
+        XCTAssertEqual(restored.pager.currentPage, 2)
         XCTAssertEqual(restored.pendingRestoreComicID, "comic-2")
-        XCTAssertEqual(restored.comics.map(\.id), ["comic-2"])
+        XCTAssertEqual(restored.pager.comics.map(\.id), ["comic-2"])
     }
 
     func testChangeSortClearsAnchorAndLoadsFirstPage() async {
@@ -121,13 +121,13 @@ final class ComicResultsViewModelTests: XCTestCase {
             keyValueStore: store,
             navigationStateStore: navigationStateStore
         )
-        await viewModel.loadPage(2)
+        await viewModel.pager.load(2)
         viewModel.rememberNavigationAnchor(comicID: "comic-2")
 
         await viewModel.changeSort(.views)
 
         XCTAssertEqual(viewModel.sortMode, .views)
-        XCTAssertEqual(viewModel.currentPage, 1)
+        XCTAssertEqual(viewModel.pager.currentPage, 1)
         XCTAssertNil(viewModel.pendingRestoreComicID)
         XCTAssertEqual(requestedSorts.value, [SortMode.defaultSort.rawValue, SortMode.views.rawValue])
         XCTAssertNil(navigationStateStore.comicListState(for: ComicResultsQuery.favourites.restorationKey)?.anchorComicID)
@@ -181,13 +181,13 @@ final class ComicResultsViewModelTests: XCTestCase {
             navigationStateStore: navigationStateStore
         )
 
-        await viewModel.loadPage(1)
+        await viewModel.pager.load(1)
 
         XCTAssertEqual(requestedPaths.value, ["/comics/advanced-search", "/comics/comic-author-1"])
-        XCTAssertEqual(viewModel.comics.map(\.id), ["comic-author-1"])
-        XCTAssertEqual(viewModel.comics.first?.displayViews, 321)
-        XCTAssertEqual(viewModel.comics.first?.displayLikes, 654)
-        XCTAssertEqual(viewModel.comics.first?.likesCount, 7)
+        XCTAssertEqual(viewModel.pager.comics.map(\.id), ["comic-author-1"])
+        XCTAssertEqual(viewModel.pager.comics.first?.displayViews, 321)
+        XCTAssertEqual(viewModel.pager.comics.first?.displayLikes, 654)
+        XCTAssertEqual(viewModel.pager.comics.first?.likesCount, 7)
     }
 
     func testAuthorCanonicalMetricsHydrationNeverExceedsFourConcurrentRequests() async {
@@ -234,7 +234,7 @@ final class ComicResultsViewModelTests: XCTestCase {
             navigationStateStore: .shared
         )
 
-        await viewModel.loadPage(1)
+        await viewModel.pager.load(1)
 
         XCTAssertEqual(probe.startedCount, 10)
         XCTAssertLessThanOrEqual(probe.maximumConcurrentCount, 4)
@@ -292,18 +292,18 @@ final class ComicResultsViewModelTests: XCTestCase {
             navigationStateStore: .shared
         )
 
-        let firstPageLoad = Task { await viewModel.loadPage(1) }
+        let firstPageLoad = Task { await viewModel.pager.load(1) }
         await waitUntil { probe.startedCount >= 4 }
 
-        await viewModel.loadPage(2)
+        await viewModel.pager.load(2)
         await waitUntil { probe.cancelledCount >= 4 }
         await firstPageLoad.value
 
         XCTAssertEqual(probe.startedCount, 4)
-        XCTAssertEqual(viewModel.currentPage, 2)
-        XCTAssertEqual(viewModel.comics.map(\.id), ["new-comic"])
-        XCTAssertEqual(viewModel.comics.first?.displayViews, 999)
-        XCTAssertEqual(viewModel.comics.first?.displayLikes, 888)
+        XCTAssertEqual(viewModel.pager.currentPage, 2)
+        XCTAssertEqual(viewModel.pager.comics.map(\.id), ["new-comic"])
+        XCTAssertEqual(viewModel.pager.comics.first?.displayViews, 999)
+        XCTAssertEqual(viewModel.pager.comics.first?.displayLikes, 888)
     }
 }
 

@@ -229,8 +229,8 @@ final nonisolated class MockURLProtocol: URLProtocol, @unchecked Sendable {
         }
 
         switch scenario {
-        case .smoke:
-            return try SmokeFixtureRouter.response(for: request)
+        case .smoke, .longChapter:
+            return try SmokeFixtureRouter.response(for: request, scenario: scenario)
         }
     }
 
